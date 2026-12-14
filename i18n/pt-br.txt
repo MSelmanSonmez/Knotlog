@@ -169,6 +169,7 @@ err_no_index=index.tsv ausente; execute: knotlog index
 # links
 usage_links=  links     imprime os [[wikilinks]] de saída/entrada de uma nota
 usage_decisions=  decisions lista os eventos de decisão e seu estado (somente leitura; --as-of, --project, --machine)
+usage_review=  review    lista apenas os eventos de decisão que precisam de atenção (somente leitura; --as-of, --project, --machine)
 err_decision_name=valor inválido para %s (use letras ASCII, dígitos, . _ -; comece com letra ou dígito)
 err_scope_unknown=escopo desconhecido: %s
 links_out=links de saída

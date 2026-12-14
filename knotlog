@@ -509,6 +509,7 @@ usage() {
   _q_msg usage_search
   _q_msg usage_links
   _q_msg usage_decisions
+  _q_msg usage_review
 
   _q_msg usage_init
   _q_msg usage_install
@@ -9568,6 +9569,9 @@ _q_cmd_mcp() {
 _q_cmd_decisions() {
   # Opt-in decision events (docs/REFERENCE.md, "Decisions"). Writes nothing:
   # no index, no state file, no temp file. Logic lives in lib/decisions.awk.
+  # $1: 0 = decisions, 1 = review (same events, actionable issues only).
+  _q_de_r=$1
+  shift
   _q_de_p=
   _q_de_m=
   _q_de_d=
@@ -9590,6 +9594,7 @@ _q_cmd_decisions() {
   if [ -z "$_q_de_v" ] || [ ! -d "$_q_de_v/$_q_SD" ]; then _q_die err_no_vault 1; fi
   cd "$_q_de_v" || _q_die err_no_vault 1
   _q_de_head='id\tproject\tmachine\tkey\tkind\torigin\tstate\tsource_ref\trecord\n'
+  [ "$_q_de_r" -eq 0 ] || _q_de_head='id\tproject\tmachine\tkey\tissue\trelated\tsource_ref\trecord\n'
   # A newline in a name would split one listed path into two, and the second
   # half could name an excluded file; other control characters would reach the
   # output. Fail closed: header only, or nothing when find itself fails.
@@ -9602,7 +9607,7 @@ _q_cmd_decisions() {
   _q_de_rc=0
   _q_de_files=$(_q_mdlist) || exit 1
   _q_de_out=$(printf '%s\n' "$_q_de_files" | KL_DEC_ASOF=$_q_de_d KL_DEC_PROJECT=$_q_de_p KL_DEC_MACHINE=$_q_de_m \
-    LC_ALL=C awk -f "$_q_HOME/lib/decisions.awk") || _q_de_rc=$?
+    KL_DEC_REVIEW=$_q_de_r LC_ALL=C awk -f "$_q_HOME/lib/decisions.awk") || _q_de_rc=$?
   [ "$_q_de_rc" -ne 3 ] || _q_die err_import_date 2 "$_q_de_d"
   [ "$_q_de_rc" -ne 4 ] || _q_die err_decision_name 2 --project
   [ "$_q_de_rc" -ne 5 ] || _q_die err_decision_name 2 --machine
@@ -9654,7 +9659,8 @@ case "$_q_cmd" in
   import) shift; _q_cmd_import "$@" ;;
   search) shift; _q_cmd_search "$@" ;;
   links) shift; _q_cmd_links "$@" ;;
-  decisions) shift; _q_cmd_decisions "$@" ;;
+  decisions) shift; _q_cmd_decisions 0 "$@" ;;
+  review) shift; _q_cmd_decisions 1 "$@" ;;
   plan) shift; _q_cmd_plan "$@" ;;
   card) shift; _q_cmd_card "$@" ;;
   board) shift; _q_cmd_board "$@" ;;

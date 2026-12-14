@@ -1,6 +1,7 @@
-# knotlog decisions: read-only view of opt-in decision events.
+# knotlog decisions / review: read-only views of opt-in decision events.
 # stdin: eligible vault-relative .md paths (_q_mdlist); cwd: the vault root.
-# env: KL_DEC_ASOF (required), KL_DEC_PROJECT, KL_DEC_MACHINE (filters).
+# env: KL_DEC_ASOF (required), KL_DEC_PROJECT, KL_DEC_MACHINE (filters),
+# KL_DEC_REVIEW=1 (one row per actionable issue instead of one per event).
 # stdout: unsorted TSV rows without the header. exit 1: a listed note could
 # not be read; exit 3: the as-of date is not a real date; exit 4 / 5: the
 # project / machine filter is not a valid name. Nothing is printed then.
@@ -42,6 +43,7 @@ function readnote(p,   f, line, t, n, rc, infm, closed, dup, fence, i, k, w, par
         k = substr(t, 1, i - 1)
         if (k in KNOWN) {
           if (k in fm) dup = 1
+          if (k in fm && k == "expires_at") twice_end[p] = 1
           fm[k] = unquote(trim(substr(t, i + 1)))
           # Any rejecting line counts: a later duplicate cannot revive a note.
           if (k == "validity" && tolower(fm[k]) == "rejected") rejected[p] = 1
@@ -58,6 +60,8 @@ function readnote(p,   f, line, t, n, rc, infm, closed, dup, fence, i, k, w, par
   }
   close(f)
   if (rc < 0) failed = 1
+  # Any note can be evidence, so keep its explicit expiry for review.
+  if ("expires_at" in fm) note_end[p] = fm["expires_at"]
   if (!("knotlog_event" in fm)) return
   nrec++
   file[nrec] = p
@@ -83,7 +87,7 @@ function same_scope(a, b) {
 # Ends: every member of a cycle is flawed. Source and expiry do not count.
 function unsound(t) {
   while (t) {
-    if (flawed[t] || dangling[t]) return 1
+    if (flawed[t] || dangling[t]) return t
     t = tgt[t]
   }
   return 0
@@ -93,6 +97,59 @@ function in_view(r) {
 }
 function defect(s) {
   return s == "rejected" || s == "invalid" || s == "date_conflict" || s == "duplicate" || s == "cycle" || s == "future"
+}
+
+# Smallest non-empty id, so the related column does not depend on file order.
+function least(a, b) {
+  if (a == "") return b
+  if (b == "") return a
+  return ((b "") < (a "")) ? b : a
+}
+
+function row_start(r) {
+  return dash(id[r]) TAB dash(proj[r]) TAB (badmach[r] ? "?" : dash(mach[r])) TAB dash(key[r])
+}
+function clean_path(p) {
+  gsub(TAB, "?", p); gsub(CR, "?", p)
+  return p
+}
+function issue(r, what, rel) {
+  print row_start(r) TAB what TAB dash(rel) TAB dash(src[r]) TAB clean_path(file[r])
+}
+
+# Every actionable issue of one event: one problem never hides another. Only
+# the event's own faults are reported once it has been superseded.
+function review(r,   t, bad, p) {
+  if (file[r] in rejected || st[r] == "historical") return
+  if (baddate[r]) issue(r, "invalid_date", "")
+  if (badfields[r]) issue(r, "invalid", "")
+  if (clash[r]) issue(r, "date_conflict", "")
+  if (id[r] != "" && count[id[r]] > 1) issue(r, "duplicate", "")
+  if (r in cyc) issue(r, "cycle", sup[r])
+  if (future[r] || (r in retired)) return
+  if (src[r] == "") {
+    if (F[r, "source_ref"] != "") issue(r, "broken_source", "")
+  } else {
+    p = substr(src[r], 1, index(src[r], "#^") - 1)
+    if (p in note_end) {
+      if ((p in twice_end) || !isdate(note_end[p])) issue(r, "source_invalid_date", "")
+      else if (note_end[p] <= asof) issue(r, "stale_source", "")
+    }
+  }
+  if (sup[r] != "" && !(r in cyc)) {
+    t = tgt[r]
+    if (count[sup[r]] + 0 == 0) issue(r, "orphan_supersedes", sup[r])
+    else if (!t || (t in cyc) || proj[t] == "" || key[t] == "" || badmach[t]) issue(r, "broken_link", sup[r])
+    else if (!same_scope(r, t)) {
+      if (proj[r] != "" && key[r] != "" && !badmach[r]) issue(r, "cross_scope", sup[r])
+    } else {
+      bad = unsound(t)
+      if (bad) issue(r, "broken_link", id[bad])
+    }
+  }
+  if (expired[r] && !clash[r]) issue(r, "expired", "")
+  if (st[r] == "unknown") issue(r, "unknown", doubt[r])
+  if (final[r] == "conflict") issue(r, "conflict", rival[r])
 }
 
 BEGIN {
@@ -105,6 +162,7 @@ BEGIN {
   asof = ENVIRON["KL_DEC_ASOF"]
   want_p = ENVIRON["KL_DEC_PROJECT"]
   want_m = ENVIRON["KL_DEC_MACHINE"]
+  reviewing = ENVIRON["KL_DEC_REVIEW"] == "1"
 }
 
 length($0) { order[++nfile] = $0; listed[$0] = 1 }
@@ -129,11 +187,14 @@ END {
     o = F[r, "origin"]
     origin[r] = (o == "declaration" || o == "inference") ? o : ""
     rec = F[r, "recorded_at"]; eff = F[r, "effective_from"]; end = F[r, "expires_at"]
-    invalid[r] = (broken_head[r] || F[r, "knotlog_event"] != "1" || id[r] == "" ||
+    badfields[r] = (broken_head[r] || F[r, "knotlog_event"] != "1" || id[r] == "" ||
       proj[r] == "" || key[r] == "" || kind[r] == "" || origin[r] == "" || badmach[r] ||
-      !isdate(rec) || !isdate(eff) || F[r, "source_ref"] == "" ||
-      (((r, "expires_at") in has) && !isdate(end)) ||
+      !((r, "recorded_at") in has) || !((r, "effective_from") in has) || F[r, "source_ref"] == "" ||
       (((r, "supersedes") in has) && sup[r] == ""))
+    baddate[r] = (((r, "recorded_at") in has) && !isdate(rec)) ||
+      (((r, "effective_from") in has) && !isdate(eff)) ||
+      (((r, "expires_at") in has) && !isdate(end))
+    invalid[r] = badfields[r] || baddate[r]
     future[r] = (isdate(rec) && rec > asof) || (isdate(eff) && eff > asof)
     expired[r] = isdate(end) && end <= asof
     if (id[r] != "") { count[id[r]]++; byid[id[r]] = r }
@@ -191,8 +252,10 @@ END {
     if (sup[r] == "" || count[sup[r]] != 1 || (file[r] in rejected) || future[r]) continue
     t = byid[sup[r]]
     if (proj[r] != "" && key[r] != "" && !badmach[r] && !same_scope(r, t)) continue
-    if (st[r] == "invalid" || st[r] == "date_conflict" || st[r] == "duplicate" || st[r] == "cycle") unsure[t] = 1
-    else retired[t] = 1
+    if (st[r] == "invalid" || st[r] == "date_conflict" || st[r] == "duplicate" || st[r] == "cycle") {
+      unsure[t] = 1
+      doubt[t] = least(doubt[t], id[r])
+    } else retired[t] = 1
   }
   for (r = 1; r <= nrec; r++) {
     if (defect(st[r])) continue
@@ -214,17 +277,19 @@ END {
     slot = proj[r] SUBSEP key[r]
     for (i = 1; i <= size[slot]; i++) {
       s = member[slot, i]
-      if (s != r && (mach[s] == mach[r] || mach[s] == "" || mach[r] == "")) { final[r] = "conflict"; break }
+      if (s != r && (mach[s] == mach[r] || mach[s] == "" || mach[r] == "")) {
+        final[r] = "conflict"
+        if (!reviewing) break
+        rival[r] = least(rival[r], id[s])
+      }
     }
   }
 
   for (r = 1; r <= nrec; r++) {
     if (want_p != "" && proj[r] != want_p) continue
     if (!in_view(r)) continue
-    p = file[r]
-    gsub(TAB, "?", p); gsub(CR, "?", p)
-    row = dash(id[r]) TAB dash(proj[r]) TAB (badmach[r] ? "?" : dash(mach[r])) TAB dash(key[r])
-    print row TAB dash(kind[r]) TAB dash(origin[r]) TAB final[r] TAB dash(src[r]) TAB p
+    if (reviewing) { review(r); continue }
+    print row_start(r) TAB dash(kind[r]) TAB dash(origin[r]) TAB final[r] TAB dash(src[r]) TAB clean_path(file[r])
   }
 }
 

@@ -169,6 +169,7 @@ err_no_index=缺少 index.tsv；请运行：knotlog index
 # links
 usage_links=  links     打印某篇笔记的出链/入链 [[wikilinks]]
 usage_decisions=  decisions 列出决策事件及其状态（只读；--as-of、--project、--machine）
+usage_review=  review    只列出需要处理的决策事件（只读；--as-of、--project、--machine）
 err_decision_name=%s 的值无效（请使用 ASCII 字母、数字、. _ -，并以字母或数字开头）
 err_scope_unknown=未知范围：%s
 links_out=出链

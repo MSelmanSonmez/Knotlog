@@ -200,6 +200,7 @@ left it says so and changes nothing.
 | `knotlog search` | folded lexical search + BM25 (`--tag`/`--status`: narrow by frontmatter; `--all`: include `validity: rejected` notes) |
 | `knotlog links` | print a note's outgoing/incoming `[[wikilinks]]` |
 | `knotlog decisions [--project NAME] [--machine NAME] [--as-of YYYY-MM-DD]` | read-only TSV of opt-in decision events and their state on a date; writes nothing and needs no index; see [Decisions](#decisions) |
+| `knotlog review [--project NAME] [--machine NAME] [--as-of YYYY-MM-DD]` | read-only TSV of only the decision events that need attention; writes nothing and needs no index; see [Review of decision events](#review-of-decision-events) |
 | `knotlog context` | recent-session context; `--json EVENT` emits the hook envelope; `--cursor` (with `--json`) emits Cursor's `additional_context` shape instead; `--antigravity` (with `--json SessionStart` or `Stop`) emits Antigravity's shapes; `--bridge` writes it to AGENTS.md; approved lessons ride along (see [Review loop](#review-loop), `lessons=`) |
 | `knotlog remember` | mechanical digest: `activity.log` → `<sessions>/YYYY-MM-DD.md` + a pointer block in the session file doctor reads (`Last-Session.md`, `Son-Oturum.md` in a Turkish vault) (`--dry-run`/`--git`/`--limit`) |
 | `knotlog note "<text>"` | appends one line (`- HH:MM <text>`) to today's session reflection block, after the existing lines of the first heading; never rewrites other lines; shares `remember`'s lock; the session note never enters context, so no budget check applies; a secret-shaped text is refused (exit 4) and, with `write_approval=on`, the line is queued instead (see Admission, Write approval) |
@@ -326,7 +327,51 @@ A structural fault anywhere in the chain makes every later event in it `broken_l
 
 **Exit codes.** `0` success, including no events. `1` no vault, an eligible note could not be read or the vault could not be walked (nothing printed), or a Markdown file or folder name in the vault contains a control character such as a newline or TAB (header only). `2` bad argument or date, including a `--project` or `--machine` value that is not a valid name.
 
-**Limitations.** Events that are deleted, moved under an excluded path or no longer opted in do not exist for this command, so removing a successor makes the old event `current` again. `--as-of` filters by the dates in the files; it does not read git history, so later edits and rejections also show for earlier dates, and `duplicate` is judged over all events. Names are ASCII only. There is no `--json`, no review or approval step, and `decisions` is not exposed over MCP. Nothing checks that the evidence means what the event says.
+**Limitations.** Events that are deleted, moved under an excluded path or no longer opted in do not exist for this command, so removing a successor makes the old event `current` again. `--as-of` filters by the dates in the files; it does not read git history, so later edits and rejections also show for earlier dates, and `duplicate` is judged over all events. Names are ASCII only. There is no `--json`, no approval step, and `decisions` is not exposed over MCP. Nothing checks that the evidence means what the event says.
+
+### Review of decision events
+
+`knotlog review` answers "what needs my attention?". It reads the same events as `decisions`, with the same files, `--as-of`, `--project`, `--machine` and exit codes, and writes nothing. It reports issues without editing your notes. A vault with nothing to report prints the header line only. The exit code is `0` whether or not there are issues.
+
+It prints one TAB-separated row per event and issue, so an event with two problems has two rows, and a missing link can be reported alongside a source problem (an event with a broken source still shows its orphan `supersedes`). Rows are sorted bytewise.
+
+```
+id	project	machine	key	issue	related	source_ref	record
+atlas-db-3	atlas	-	database	orphan_supersedes	atlas-db-2	notes/db.md#^d3	decisions/db-3.md
+atlas-pm-2	atlas	laptop	package-manager	stale_source	-	notes/2026-12-01-standup.md#^pm2	decisions/pm-2.md
+```
+
+`id`, `record` (the event file), `project`, `machine` and `key` identify the event and its scope. `source_ref` is printed only when it was verified, otherwise `-`; note bodies are never printed. `related` is an event id where one helps, otherwise `-`.
+
+| Issue | Meaning | `related` |
+|---|---|---|
+| `invalid_date` | a date field that is present is not a real `YYYY-MM-DD` date | |
+| `invalid` | any other missing, malformed or twice-written field | |
+| `date_conflict` | as in `decisions` | |
+| `duplicate` | another event has the same `id`; each has its own row | |
+| `cycle` | the `supersedes` chain comes back to this event | the `id` it supersedes |
+| `broken_source` | the evidence does not resolve: missing file or marker, a marker used twice, a rejected or excluded note | |
+| `source_invalid_date` | the evidence note's `expires_at` is malformed or written twice | |
+| `stale_source` | the evidence note's `expires_at` has been reached | |
+| `orphan_supersedes` | `supersedes` names no event | the missing `id` |
+| `broken_link` | `supersedes` names a duplicated `id` or an event without a usable scope, or the chain behind it is faulty | the `id` named, or the nearest faulty event in the chain |
+| `cross_scope` | `supersedes` names an event with another project, machine or key | that `id` |
+| `expired` | the event's `expires_at` has been reached and nothing replaced it | |
+| `unknown` | an event claiming to supersede this one cannot be trusted | the smallest such `id` |
+| `conflict` | as in `decisions`: overlapping claims on one project and key | the smallest competing `id` |
+
+**What is left out.** Healthy events, `rejected` events, `historical` (replaced) events and `future` events. An event that is itself `invalid`, `date_conflict`, `duplicate` or in a `cycle` is reported even if something claims to supersede it, but only for those faults. A `future` event is reported only for those four faults.
+
+**Stale evidence.** A source goes stale only when you say so: add `expires_at: YYYY-MM-DD` to the frontmatter of the evidence note. Like an event's, the date is exclusive: the source is stale on that day. Nothing is inferred from a note's age or modification time. If the evidence note is itself an event, its `expires_at` counts too.
+
+```
+---
+expires_at: 2027-03-01
+---
+We use pnpm until the workspace migration is finished. ^pm2
+```
+
+**Limitations.** Content is not hashed, so an evidence note edited after the decision was written is not detected. Only the listed issues are checked; a clean review does not mean the decisions are right. When an event shows only `broken_link`, the root fault may sit on a replaced event that has no row of its own; `related` names it, and `decisions` shows the chain. The limitations of `decisions` apply.
 
 ## Handoff cards (parallel sessions, two machines)
 
