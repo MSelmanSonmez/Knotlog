@@ -168,6 +168,8 @@ search_cut=search: %d sonuç daha gösterilmedi (--max-bytes %d)
 err_no_index=index.tsv yok; çalıştır: knotlog index
 # links
 usage_links=  links     bir notun giden/gelen [[wikilink]]'lerini bas
+usage_decisions=  decisions karar olaylarını ve durumlarını listele (salt okunur; --as-of, --project, --machine)
+err_decision_name=%s için geçersiz değer (ASCII harf, rakam, . _ - kullanın; harf veya rakamla başlasın)
 err_scope_unknown=bilinmeyen kapsam: %s
 links_out=giden bağlantılar
 links_in=gelen bağlantılar

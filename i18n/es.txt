@@ -168,6 +168,8 @@ search_cut=search: %d resultado(s) más sin mostrar (--max-bytes %d)
 err_no_index=falta index.tsv; ejecuta: knotlog index
 # links
 usage_links=  links     imprime los [[wikilinks]] salientes y entrantes de una nota
+usage_decisions=  decisions lista los eventos de decisión y su estado (solo lectura; --as-of, --project, --machine)
+err_decision_name=valor no válido para %s (use letras ASCII, dígitos, . _ -; empiece con letra o dígito)
 err_scope_unknown=ámbito desconocido: %s
 links_out=enlaces salientes
 links_in=enlaces entrantes

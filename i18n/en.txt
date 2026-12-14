@@ -168,6 +168,8 @@ search_cut=search: %d more result(s) not shown (--max-bytes %d)
 err_no_index=index.tsv missing; run: knotlog index
 # links
 usage_links=  links     print a note's outgoing/incoming [[wikilinks]]
+usage_decisions=  decisions list decision events and their state (read only; --as-of, --project, --machine)
+err_decision_name=invalid value for %s (use ASCII letters, digits, . _ -; start with a letter or digit)
 err_scope_unknown=unknown scope: %s
 links_out=outgoing links
 links_in=incoming links

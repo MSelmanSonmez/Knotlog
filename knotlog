@@ -508,6 +508,7 @@ usage() {
   _q_msg usage_compile
   _q_msg usage_search
   _q_msg usage_links
+  _q_msg usage_decisions
 
   _q_msg usage_init
   _q_msg usage_install
@@ -1610,7 +1611,7 @@ _q_doctor() {
   # Language-independent files are listed; per-language files come from the
   # language list (_q_langs). English must ship every asset; another language
   # may omit one (it falls back to English) but not ship it half-way.
-  _q_shipped="fold/tr.sed fold/latin.sed fold/default.sed layout/emoji.txt layout/plain.txt layout/status.txt lib/compile.awk lib/import.awk lib/repair.awk lib/metadata.awk repair-hooks repair-hooks.ps1 icon/Knotlog.png icon/Knotlog.ico"
+  _q_shipped="fold/tr.sed fold/latin.sed fold/default.sed layout/emoji.txt layout/plain.txt layout/status.txt lib/compile.awk lib/import.awk lib/repair.awk lib/metadata.awk lib/decisions.awk repair-hooks repair-hooks.ps1 icon/Knotlog.png icon/Knotlog.ico"
   for _q_lc in $(_q_langs); do
     _q_shipped="$_q_shipped i18n/$_q_lc.txt"
     for _q_lf in persona/$_q_lc.md layout/$_q_lc.txt layout/scope-$_q_lc.txt; do
@@ -9562,6 +9563,55 @@ _q_cmd_mcp() {
   exit "$_q_mcp_rc"
 }
 
+# ---- decisions (read only) --------------------------------------------------
+
+_q_cmd_decisions() {
+  # Opt-in decision events (docs/REFERENCE.md, "Decisions"). Writes nothing:
+  # no index, no state file, no temp file. Logic lives in lib/decisions.awk.
+  _q_de_p=
+  _q_de_m=
+  _q_de_d=
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --project | --machine | --as-of)
+        if [ "$#" -lt 2 ] || [ -z "$2" ]; then _q_die err_missing_arg 2; fi
+        case $1 in
+          --project) _q_de_p=$2 ;;
+          --machine) _q_de_m=$2 ;;
+          *) _q_de_d=$2 ;;
+        esac
+        shift 2
+        ;;
+      *) _q_die err_unknown_flag 2 "$1" ;;
+    esac
+  done
+  [ -n "$_q_de_d" ] || _q_de_d=$(date +%Y-%m-%d)
+  _q_de_v=$(_q_vault)
+  if [ -z "$_q_de_v" ] || [ ! -d "$_q_de_v/$_q_SD" ]; then _q_die err_no_vault 1; fi
+  cd "$_q_de_v" || _q_die err_no_vault 1
+  _q_de_head='id\tproject\tmachine\tkey\tkind\torigin\tstate\tsource_ref\trecord\n'
+  # A newline in a name would split one listed path into two, and the second
+  # half could name an excluded file; other control characters would reach the
+  # output. Fail closed: header only, or nothing when find itself fails.
+  _q_de_bad=$(LC_ALL=C find . \( -name .git -o -name .knotlog -o -name .quipu -o -name node_modules \) -prune -o \( -type d -o \( -type f -name '*.md' \) \) -name '*[[:cntrl:]]*' -print) || exit 1
+  if [ -n "$_q_de_bad" ]; then
+    # shellcheck disable=SC2059 # fixed format string, no user data
+    printf "$_q_de_head"
+    exit 1
+  fi
+  _q_de_rc=0
+  _q_de_files=$(_q_mdlist) || exit 1
+  _q_de_out=$(printf '%s\n' "$_q_de_files" | KL_DEC_ASOF=$_q_de_d KL_DEC_PROJECT=$_q_de_p KL_DEC_MACHINE=$_q_de_m \
+    LC_ALL=C awk -f "$_q_HOME/lib/decisions.awk") || _q_de_rc=$?
+  [ "$_q_de_rc" -ne 3 ] || _q_die err_import_date 2 "$_q_de_d"
+  [ "$_q_de_rc" -ne 4 ] || _q_die err_decision_name 2 --project
+  [ "$_q_de_rc" -ne 5 ] || _q_die err_decision_name 2 --machine
+  [ "$_q_de_rc" -eq 0 ] || exit 1
+  # shellcheck disable=SC2059 # fixed format string, no user data
+  printf "$_q_de_head"
+  [ -z "$_q_de_out" ] || printf '%s\n' "$_q_de_out" | LC_ALL=C sort
+}
+
 # ---- dispatch ---------------------------------------------------------------
 
 # Resolve the state directory once for the vault this run works on.
@@ -9604,6 +9654,7 @@ case "$_q_cmd" in
   import) shift; _q_cmd_import "$@" ;;
   search) shift; _q_cmd_search "$@" ;;
   links) shift; _q_cmd_links "$@" ;;
+  decisions) shift; _q_cmd_decisions "$@" ;;
   plan) shift; _q_cmd_plan "$@" ;;
   card) shift; _q_cmd_card "$@" ;;
   board) shift; _q_cmd_board "$@" ;;

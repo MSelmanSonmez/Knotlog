@@ -199,6 +199,7 @@ left it says so and changes nothing.
 | `knotlog compile` | manual, deterministic: writes one derived note per concept under the knowledge folder's `Compiled/` (first/last seen, occurrences, source pointers, co-mentioned concepts), built from `index.tsv`, wikilinks and Markdown headings; needs an existing `index.tsv` (run `knotlog index` first); takes no arguments; the notes are derived, not your memory, and never enter context |
 | `knotlog search` | folded lexical search + BM25 (`--tag`/`--status`: narrow by frontmatter; `--all`: include `validity: rejected` notes) |
 | `knotlog links` | print a note's outgoing/incoming `[[wikilinks]]` |
+| `knotlog decisions [--project NAME] [--machine NAME] [--as-of YYYY-MM-DD]` | read-only TSV of opt-in decision events and their state on a date; writes nothing and needs no index; see [Decisions](#decisions) |
 | `knotlog context` | recent-session context; `--json EVENT` emits the hook envelope; `--cursor` (with `--json`) emits Cursor's `additional_context` shape instead; `--antigravity` (with `--json SessionStart` or `Stop`) emits Antigravity's shapes; `--bridge` writes it to AGENTS.md; approved lessons ride along (see [Review loop](#review-loop), `lessons=`) |
 | `knotlog remember` | mechanical digest: `activity.log` → `<sessions>/YYYY-MM-DD.md` + a pointer block in the session file doctor reads (`Last-Session.md`, `Son-Oturum.md` in a Turkish vault) (`--dry-run`/`--git`/`--limit`) |
 | `knotlog note "<text>"` | appends one line (`- HH:MM <text>`) to today's session reflection block, after the existing lines of the first heading; never rewrites other lines; shares `remember`'s lock; the session note never enters context, so no budget check applies; a secret-shaped text is refused (exit 4) and, with `write_approval=on`, the line is queued instead (see Admission, Write approval) |
@@ -239,6 +240,93 @@ The `adapters/claude-code.json` adapter wires Knotlog into Claude Code's local h
 `knotlog board` reads the work cards `knotlog card` opens; it never writes. Per card it takes `status:` from the front matter (a card without one is a `draft`) and the Type and Waiting on bold lines from the body, by the field names of all six languages, so cards written before the vault language changed still read. A backtick around the waiting card's name and a leading space are dropped; `none`, `yok`, `ninguno`, `nenhum`, `なし`, `无`, `-` and an empty value all mean "not waiting", and so does one of those words followed by a space or `(` (`yok (see card 001)`), which the table then shows whole. Nothing after a `#` is cut from a waiting value. The card name is the file name without `.md`. The PROJECT column is the project folder the card sits in, not the card's own Project line.
 
 Columns are padded to the longest value plus two, counted in characters (double-width characters such as Japanese or Chinese can still look misaligned in a terminal), so `içerik` and `BEKLİYOR` line up whatever awk is installed (an awk that counts bytes is detected and corrected). `--ready` looks up waiting cards among the cards it scanned: with `--project` that is one project, so a card waiting on a card in another project is not ready there. A status the board does not know is shown but not counted in the summary. `--ready` is not capped at 200; it is meant as input for scripts.
+
+## Decisions
+
+`knotlog decisions` answers "which decisions hold on this date, and where is the evidence?". It scans every eligible note, for the opt-in key and for block markers; only notes that opt in become events. It writes nothing (no index, no state file), creates and migrates nothing, and does not change `search`. A vault with ordinary notes only prints the header line and nothing else. Knotlog has no command that writes events: you (or an agent you approve) write the file.
+
+**Which files.** The same `.md` files `index` would read: `index_exclude=`, `index_exclude_prefix=`, the compiled folder and the other built-in skips apply, and symbolic links are not read.
+
+**Format.** One event per file, in flat `key: value` frontmatter that starts on the first line and is closed by `---`. The body is free text and is never printed.
+
+```
+---
+knotlog_event: 1
+id: atlas-pm-2
+kind: decision
+project: atlas
+machine: laptop
+key: package-manager
+origin: declaration
+recorded_at: 2026-12-01
+effective_from: 2026-12-05
+expires_at: 2027-06-01
+supersedes: atlas-pm-1
+source_ref: notes/2026-12-01-standup.md#^pm2
+---
+```
+
+| Field | Required | Value |
+|---|---|---|
+| `knotlog_event` | yes | `1`. This key is the opt-in: a note without it is ignored |
+| `id` | yes | stable and unique in the vault; never reuse or change it |
+| `kind` | yes | `decision`, `preference`, `fact` or `lesson` |
+| `project` | yes | project name |
+| `machine` | no | machine name; absent means the event holds for the whole project |
+| `key` | yes | what is being decided; project, machine and key together are the scope |
+| `origin` | yes | `declaration` (someone stated it) or `inference` (deduced) |
+| `recorded_at` | yes | the day it was written down |
+| `effective_from` | yes | the first day it holds; may be before or after `recorded_at` |
+| `expires_at` | no | the first day it no longer holds; must be after `effective_from` |
+| `supersedes` | no | the `id` of the event this one replaces, in the same project, machine and key |
+| `source_ref` | yes | `vault/relative/path.md#^marker`, the evidence |
+
+`id`, `project`, `machine`, `key` and `supersedes` start with an ASCII letter or digit and continue with letters, digits, `.`, `_` or `-`. Dates are real calendar dates written `YYYY-MM-DD`; there are no times or time zones. A field written twice or an empty optional field makes the event `invalid`. Unknown fields are ignored. `validity: rejected` retires the event; any such line counts, even if the field is written again, for events and for source notes.
+
+**Source.** `source_ref` must name one of the files above, spelled exactly as its vault-relative path, that is not `validity: rejected`. The marker (`^` followed by letters, digits or `-`) must appear exactly once in that file as the last word of a line, outside frontmatter and fenced code. A reference is only compared with the list of eligible files; a path taken from metadata is never opened. Knotlog checks that the marker exists, not that the text there supports the event.
+
+**Time.** `--as-of` defaults to today (local date). An event whose `recorded_at` or `effective_from` is after that day is `future` and has no effect on other events. `expires_at` is exclusive: on that day the event is already `expired`.
+
+**Output.** A header line, then one TAB-separated row per event, sorted bytewise; the same vault and date give the same bytes. A field that is missing or malformed prints as `-` (a malformed `machine` prints as `?`).
+
+```
+id	project	machine	key	kind	origin	state	source_ref	record
+atlas-pm-1	atlas	laptop	package-manager	decision	declaration	historical	notes/2026-11-02.md#^pm1	decisions/pm-1.md
+atlas-pm-2	atlas	laptop	package-manager	decision	declaration	current	notes/2026-12-01-standup.md#^pm2	decisions/pm-2.md
+```
+
+`source_ref` is printed only when it was verified; `record` is the event file.
+
+**States.** Only `current` is safe to act on. When several apply, the first in this table wins.
+
+| State | Meaning |
+|---|---|
+| `rejected` | the event note says `validity: rejected` |
+| `invalid` | a required field is missing, or a field is malformed or written twice |
+| `date_conflict` | `expires_at` is not after `effective_from`, or the event takes effect before the one it supersedes |
+| `duplicate` | another event has the same `id` |
+| `cycle` | the `supersedes` chain comes back to this event |
+| `future` | not yet recorded or not yet effective on the as-of date |
+| `historical` | a later event supersedes it |
+| `unknown` | an event that claims to supersede it is `invalid`, `date_conflict`, `duplicate` or `cycle` |
+| `broken_source` | `source_ref` does not resolve to exactly one marker in an eligible note |
+| `broken_link` | `supersedes` names no event, a duplicated `id` or an event without a usable scope, or the chain behind it holds an event that is `rejected`, `invalid`, `date_conflict`, `duplicate`, in a `cycle`, `future`, or has a missing or cross-scope link of its own |
+| `cross_scope` | `supersedes` names an event with another project, machine or key |
+| `expired` | `expires_at` has been reached |
+| `conflict` | sound on its own, but another live or defective event claims the same project and key on an overlapping machine |
+| `current` | none of the above |
+
+**Superseding.** Replace a decision by adding an event, not by editing the old one. The old one stays `historical` even when its successor has a broken source or has expired: a replaced decision never comes back by itself. A rejected or future successor changes nothing, and neither does one from another scope.
+
+A structural fault anywhere in the chain makes every later event in it `broken_link`, including when an old, already replaced event is rejected afterwards. An expired event or a broken source is not such a fault: a successor with valid evidence can be `current`. To recover from a faulty chain, correct the event at fault, or reject every live event of that chain and write a new one without `supersedes`.
+
+**Competing events.** Two live events for one project and key are both `conflict` when their machines overlap: the same machine, or either one without a machine. So a key is either project-wide or set per machine, not both. Different machines do not compete.
+
+**Filters.** `--project NAME` keeps that project's rows; events with no usable project are then left out. `--machine NAME` keeps that machine's events and the project-wide ones, and only those count as competitors: a project-wide event that is `conflict` because of a laptop event is `current` when you ask for the desktop.
+
+**Exit codes.** `0` success, including no events. `1` no vault, an eligible note could not be read or the vault could not be walked (nothing printed), or a Markdown file or folder name in the vault contains a control character such as a newline or TAB (header only). `2` bad argument or date, including a `--project` or `--machine` value that is not a valid name.
+
+**Limitations.** Events that are deleted, moved under an excluded path or no longer opted in do not exist for this command, so removing a successor makes the old event `current` again. `--as-of` filters by the dates in the files; it does not read git history, so later edits and rejections also show for earlier dates, and `duplicate` is judged over all events. Names are ASCII only. There is no `--json`, no review or approval step, and `decisions` is not exposed over MCP. Nothing checks that the evidence means what the event says.
 
 ## Handoff cards (parallel sessions, two machines)
 

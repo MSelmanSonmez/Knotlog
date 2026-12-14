@@ -168,6 +168,8 @@ search_cut=search: 残り %d 件の結果は表示されません (--max-bytes %
 err_no_index=index.tsv がありません; 実行してください: knotlog index
 # links
 usage_links=  links     ノートの発リンク/被リンク [[ウィキリンク]] を表示
+usage_decisions=  decisions 決定イベントとその状態を一覧表示 (読み取り専用; --as-of, --project, --machine)
+err_decision_name=%s の値が不正です (ASCII の英数字と . _ - を使い、英数字で始めてください)
 err_scope_unknown=不明なスコープ: %s
 links_out=発リンク
 links_in=被リンク
