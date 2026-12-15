@@ -47,8 +47,8 @@ function emit(kind, ln, ref, s,   t) {
 mode == "facts" && /^- / { t = $0; sub(/^- /, "", t); emit("f", FNR, "", t) }
 mode == "threads" {
   t = $0; sub(CR "$", "", t)
-  if (!blk) { if (index(t, "knotlog:threads:start") || index(t, "quipu:threads:start")) blk = 1; next }
-  if (index(t, "knotlog:threads:end") || index(t, "quipu:threads:end")) exit
+  if (!blk) { if (index(t, "knotlog:threads:start") || index(t, "quipu:threads:start") || t == "<!-- konular:start -->") blk = 1; next }
+  if (index(t, "knotlog:threads:end") || index(t, "quipu:threads:end") || t == "<!-- konular:end -->") exit
   if (index(t, "knotlog:pin:start") || index(t, "quipu:pin:start")) { pin = 1; next }
   if (pin) { if (index(t, "knotlog:pin:end") || index(t, "quipu:pin:end")) pin = 0; next }
   if (t == ENVIRON["SM_HEAD"]) { act = 1; next }

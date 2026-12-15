@@ -1,13 +1,13 @@
 ---
-title: Gerçekler
+title: Temeller
 type: facts
 status: active
-tags: [knotlog, gerçekler]
+tags: [knotlog, temeller]
 ---
 
-# Gerçekler
+# Temeller
 
-Tek satır, tek gerçek: bir madde satırı yalnızca bir gerçek taşır, ikincisi
+Tek satır, tek temel: bir madde satırı yalnızca bir temel taşır, ikincisi
 yeni satırı hak eder. Her madde üç etiketten biriyle açılır.
 
 Tercih — nasıl çalışmayı sevdiğin: araç, biçim, üslup.
@@ -18,7 +18,7 @@ Bir satır buraya, altı ay sonra da hem doğru hem işe yarar olacaksa girer:
 kimlik geçer, haber geçemez. Günü geçen bilgi haberdir — o Konular.md'ye ya
 da oturum notuna yazılır, buraya değil.
 
-## Gerçekler
+## Temeller
 
 - Karar: <bir proje tercihi> <durumda> kalır; <gerekçe>.
 - Konvansiyon: Türkçe kasada dosya adları Türkçedir.

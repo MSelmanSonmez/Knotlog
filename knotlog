@@ -890,8 +890,8 @@ _q_reflect_filled() {
   _q_rfm=${_q_rfm#quipu:}
   _q_rfm=${_q_rfm#knotlog:}
   if awk -v mk="$_q_rfm" '
-    index($0, "knotlog:" mk ":start") || index($0, "quipu:" mk ":start") { inblk = 1; next }
-    index($0, "knotlog:" mk ":end") || index($0, "quipu:" mk ":end")     { inblk = 0; next }
+    index($0, "knotlog:" mk ":start") || index($0, "quipu:" mk ":start") || (mk == "threads" && $0 ~ /^<!-- konular:start -->[ \t\r]*$/) { inblk = 1; next }
+    index($0, "knotlog:" mk ":end") || index($0, "quipu:" mk ":end") || (mk == "threads" && $0 ~ /^<!-- konular:end -->[ \t\r]*$/)     { inblk = 0; next }
     !inblk { next }
     length($0) == 0 { next }
     substr($0, 1, 4) == "### " { next }
@@ -929,7 +929,18 @@ _q_threads_path() {
   # localized name is only used when neither exists yet. $1: vault root.
   _q_tp_local=$(_q_msg threads_file)
   [ -n "$_q_tp_local" ] || _q_tp_local=Threads.md
-  if [ -f "$1/$_q_tp_local" ]; then
+  # A root `Açık Konular.md` (i18n key threads_file_open) that holds a valid
+  # threads block (`<!-- konular:start -->` .. `<!-- konular:end -->`, whole
+  # lines) IS the threads file: an older Konular.md/Threads.md next to it does
+  # not take precedence, whatever it holds. Without such a block the old
+  # resolution below applies unchanged. A link or path leaving the vault never
+  # counts.
+  _q_tp_open=$(_q_msg threads_file_open)
+  if [ "$_q_tp_open" != threads_file_open ] && [ -f "$1/$_q_tp_open" ] \
+    && _q_safe_target "$1" "$1/$_q_tp_open" \
+    && _q_blk_in "$1/$_q_tp_open" threads; then
+    printf '%s\n' "$1/$_q_tp_open"
+  elif [ -f "$1/$_q_tp_local" ]; then
     printf '%s\n' "$1/$_q_tp_local"
   elif [ -f "$1/Threads.md" ]; then
     printf '%s\n' "$1/Threads.md"
@@ -951,11 +962,23 @@ _q_pin_extract() {
   # byte-identical to before this feature existed (a plain `cat` piped
   # through this filter reproduces the file unchanged when no marker
   # matches: see _q_ctx_text). $1: path to the threads file.
-  _q_pin=$(awk '
+  # When $_q_thr_nb is 1 the context reads only the block text ($_q_thr_bt, set
+  # by _q_ctx_text): a pin outside the block is outside the context too.
+  _q_pin=$( { _q_thr_emit "$1"; } | awk '
     /<!-- (knotlog|quipu):pin:start -->/ { p = 1 }
     p { print }
     /<!-- (knotlog|quipu):pin:end -->/ { if (p) exit }
-  ' "$1")
+  ')
+}
+
+_q_thr_emit() {
+  # What the context reads of the threads file $1: the whole file, or -- when
+  # _q_ctx_text found a valid root block ($_q_thr_nb=1) -- only its lines.
+  if [ "${_q_thr_nb:-0}" -eq 1 ]; then
+    printf '%s\n' "$_q_thr_bt"
+  else
+    cat "$1"
+  fi
 }
 
 _q_rules_path() {
@@ -1098,12 +1121,144 @@ _q_facts_path() {
     printf '%s\n' "$1/$_q_fp_local"
   else
     _q_fp_other=$(_q_i18n_key "$_q_HOME/i18n/$(_q_lang_alt).txt" facts_file)
+    # The Turkish name used to be Gerçekler.md (now Temeller.md): a vault that
+    # still holds the old file keeps resolving to it (i18n key facts_file_legacy).
+    _q_fp_old=$(_q_i18n_key "$_q_HOME/i18n/$(_q_lang_eff).txt" facts_file_legacy)
     if [ -n "$_q_fp_other" ] && [ -f "$1/$_q_fp_other" ]; then
       printf '%s\n' "$1/$_q_fp_other"
+    elif [ -n "$_q_fp_old" ] && [ -f "$1/$_q_fp_old" ]; then
+      printf '%s\n' "$1/$_q_fp_old"
     else
       printf '%s\n' "$1/$_q_fp_local"
     fi
   fi
+}
+
+_q_blk_name() {
+  # _q_blk_name KIND -- the marker word of the KIND block (rules, facts,
+  # threads) as written in a vault file: `<!-- WORD:start -->` ... `<!-- WORD:end -->`.
+  # Data, not code: i18n key block_KIND of the Turkish table (kurallar,
+  # temeller, konular). No English word and no `knotlog:` prefix is assumed.
+  _q_i18n_key "$_q_HOME/i18n/en.txt" "block_$1"
+}
+
+_q_blk_in() {
+  # _q_blk_in FILE KIND -- does FILE hold a complete KIND block: a start marker
+  # line, later an end marker line, each EXACTLY `<!-- WORD:start -->` /
+  # `<!-- WORD:end -->` on a line of its own (trailing blanks and CR allowed;
+  # markers inside a fenced code block do not count)? For KIND threads the
+  # long-standing `knotlog:threads` / `quipu:threads` spelling is accepted too.
+  # A missing file is "no".
+  [ -f "$1" ] || return 1
+  _q_bi_n=$(_q_blk_name "$2")
+  [ -n "$_q_bi_n" ] || return 1
+  awk -v n="$_q_bi_n" -v k="$2" '
+    BEGIN {
+      s[1] = "<!-- " n ":start -->"; e[1] = "<!-- " n ":end -->"; m = 1
+      if (k == "threads") { s[2] = "<!-- knotlog:threads:start -->"; e[2] = "<!-- knotlog:threads:end -->"; s[3] = "<!-- quipu:threads:start -->"; e[3] = "<!-- quipu:threads:end -->"; m = 3 }
+    }
+    { t = $0; sub(/[ \t\r]+$/, "", t) }
+    t ~ /^(```|~~~)/ { fence = !fence; next }
+    fence { next }
+    !o {
+      for (i = 1; i <= m; i++) if (t == s[i]) { o = i; break }
+      next
+    }
+    t == e[o] { f = 1; exit }
+    END { exit !f }
+  ' "$1"
+}
+
+_q_cb_has() {
+  # _q_cb_has VAULT NAME -- the vault root CLAUDE.md holds the NAME block
+  # (rules, facts). A link or a path leaving the vault never counts. AGENTS.md
+  # is never consulted.
+  [ -f "$1/CLAUDE.md" ] || return 1
+  _q_safe_target "$1" "$1/CLAUDE.md" || return 1
+  _q_blk_in "$1/CLAUDE.md" "$2"
+}
+
+_q_cb_blk() {
+  # _q_cb_blk VAULT NAME -- the lines between the first complete NAME marker
+  # pair of VAULT/CLAUDE.md, markers excluded. Prints nothing when there is no
+  # such block. Always succeeds.
+  if _q_cb_has "$1" "$2"; then
+    awk -v n="$(_q_blk_name "$2")" '
+      BEGIN { s = "<!-- " n ":start -->"; e = "<!-- " n ":end -->" }
+      { t = $0; sub(/[ \t\r]+$/, "", t) }
+      t ~ /^(```|~~~)/ { fence = !fence; if (o) print; next }
+      fence { if (o) print; next }
+      !o { if (t == s) o = 1; next }
+      t == e { exit }
+      { print }
+    ' "$1/CLAUDE.md"
+  fi
+  return 0
+}
+
+# $_q_cb_mode (set by `context --bridge`): use (default; a rules/facts block of
+# CLAUDE.md is the source and is printed), skip (the --bridge text for CLAUDE.md)
+# or off (the --bridge text for AGENTS.md): in both bridge modes a rules/facts
+# block prints nothing, so it never appears twice. Without a block, nothing
+# changes in any mode.
+
+_q_thr_root_blk() {
+  # _q_thr_root_blk VAULT FILE -- is FILE the root `Açık Konular.md` (i18n key
+  # threads_file_open) AND does it hold a complete threads block (_q_blk_in)?
+  # Only then is the block the whole of what the context reads from it. Any
+  # other threads file (Konular.md, Threads.md) is not covered: it is read
+  # whole, as always. A link or a path leaving the vault never counts.
+  _q_trb_o=$(_q_msg threads_file_open)
+  [ "$_q_trb_o" != threads_file_open ] || return 1
+  [ "$2" = "$1/$_q_trb_o" ] || return 1
+  [ -f "$2" ] || return 1
+  _q_safe_target "$1" "$2" || return 1
+  _q_blk_in "$2" threads
+}
+
+_q_thr_blk_lines() {
+  # _q_thr_blk_lines FILE -- the lines between the first complete threads marker
+  # pair of FILE, markers excluded (the same pair _q_blk_in accepted: same
+  # spellings, same fence rule). Headings and text outside it print nothing.
+  _q_tbl_n=$(_q_blk_name threads)
+  awk -v n="$_q_tbl_n" '
+    BEGIN {
+      s[1] = "<!-- " n ":start -->"; e[1] = "<!-- " n ":end -->"
+      s[2] = "<!-- knotlog:threads:start -->"; e[2] = "<!-- knotlog:threads:end -->"
+      s[3] = "<!-- quipu:threads:start -->"; e[3] = "<!-- quipu:threads:end -->"
+    }
+    { t = $0; sub(/[ \t\r]+$/, "", t) }
+    t ~ /^(```|~~~)/ { fence = !fence; if (o) print; next }
+    fence { if (o) print; next }
+    !o { for (i = 1; i <= 3; i++) if (t == s[i]) { o = i; break }; next }
+    t == e[o] { exit }
+    { print }
+  ' "$1"
+}
+
+_q_ses_hand() {
+  # _q_ses_hand FILE -- is FILE the user's own Son-Oturum.md? Decided by the
+  # NAME alone (the Turkish session file name, i18n mem_session of tr), never
+  # by what the file holds: whatever its format, an existing Son-Oturum.md is
+  # never written (remember) or moved (compact), and its FIRST "## " heading
+  # is the live block (doctor). Other session files (Last-Session.md) keep the
+  # old rules.
+  _q_sh_lang=tr
+  _q_sh_n=$(_q_i18n_key "$_q_HOME/i18n/${_q_sh_lang}.txt" mem_session)
+  [ -n "$_q_sh_n" ] && [ "${1##*/}" = "$_q_sh_n" ]
+}
+
+_q_ses_newest() {
+  # _q_ses_newest FILE -- the newest "## " block of a session file: the LAST
+  # one (cards are appended), or the FIRST one for a hand-kept Son-Oturum.md.
+  # No "## " heading at all: the whole file.
+  _q_sn_first=0
+  ! _q_ses_hand "$1" || _q_sn_first=1
+  awk -v first="$_q_sn_first" '
+    { l[NR] = $0
+      if ($0 ~ /^## /) { if (!first) s = NR; else if (!s) s = NR; else if (!e) e = NR } }
+    END { if (!e) e = NR + 1; for (i = (s ? s : 1); i < e; i++) print l[i] }
+  ' "$1"
 }
 
 _q_facts_adopted() {
@@ -1405,8 +1560,8 @@ _q_doctor_untouched() {
       tn = dn(substr(today, 1, 4) + 0, substr(today, 6, 2) + 0, substr(today, 9, 2) + 0)
     }
     { t = $0; sub(/\r$/, "", t) }
-    !blk { if (index(t, "knotlog:threads:start") || index(t, "quipu:threads:start")) blk = 1; next }
-    index(t, "knotlog:threads:end") || index(t, "quipu:threads:end") { exit }
+    !blk { if (index(t, "knotlog:threads:start") || index(t, "quipu:threads:start") || t == "<!-- konular:start -->") blk = 1; next }
+    index(t, "knotlog:threads:end") || index(t, "quipu:threads:end") || t == "<!-- konular:end -->" { exit }
     index(t, "knotlog:pin:start") || index(t, "quipu:pin:start") { pin = 1; next }
     pin { if (index(t, "knotlog:pin:end") || index(t, "quipu:pin:end")) pin = 0; next }
     t == h { act = 1; next }
@@ -1539,6 +1694,12 @@ _q_HOME=$(_q_home)
 # release) both read this instead of each carrying their own copy of the
 # literal, which is what let the two drift apart before this existed.
 _q_version=1.7.0
+
+# The vault folder whose paths never reach a digest or a session summary
+# (masked there, see lib/digest.awk). Vault-relative, with its trailing slash.
+# Matched as a whole path component, at any depth, with or without an emoji
+# prefix ("🏠 Kişisel İşler/"); never as a substring of another name.
+_q_priv_dir='Kişisel İşler/'
 
 # ---- doctor -----------------------------------------------------------------
 
@@ -1951,9 +2112,16 @@ _q_doctor() {
     # exists. Silence when absent: an old vault without Facts.md is normal,
     # not drift (the same backwards compatibility the rules file keeps in
     # T-402), and a fresh init seeds the file anyway.
+    # A facts block in the root CLAUDE.md is the facts record: its lines are
+    # the ones counted (the block, not a file, once it exists).
     _q_fts_p=$(_q_facts_path "$_q_v")
-    if [ -f "$_q_fts_p" ]; then
+    _q_fts_n=
+    if _q_cb_has "$_q_v" facts; then
+      _q_fts_n=$(_q_cb_blk "$_q_v" facts | awk '/^- / { n++ } END { print n + 0 }')
+    elif [ -f "$_q_fts_p" ]; then
       _q_fts_n=$(awk '/^- / { n++ } END { print n + 0 }' "$_q_fts_p")
+    fi
+    if [ -n "$_q_fts_n" ]; then
       _q_ffmt=$(_q_msg doc_facts_n)
       # shellcheck disable=SC2059
       _q_line ok facts "$(printf "$_q_ffmt" "$_q_fts_n")"
@@ -2031,6 +2199,13 @@ _q_doctor() {
       _q_rules_adopted "$_q_f_rul"
       _q_rul_active=$_q_ra
     fi
+    # A rules block in the root CLAUDE.md is the rules contract: it counts as
+    # the rules file (found, hand-written) -- once, even next to a file.
+    _q_rul_blk=0
+    if _q_cb_has "$_q_mv" rules; then
+      _q_rul_blk=1
+      _q_rul_active=1
+    fi
     _q_mactive=0
     for _q_f in "$_q_f_cor" "$_q_f_jrn"; do
       if [ -n "$_q_f" ]; then
@@ -2050,7 +2225,7 @@ _q_doctor() {
         # shellcheck disable=SC2059
         _q_line fail "$(_q_msg doc_mem)" "$(printf "$_q_mfmt" "$_q_nm_ses_a" "$_q_nm_ses_b")"
       fi
-      if [ -n "$_q_f_rul" ]; then
+      if [ -n "$_q_f_rul" ] || [ "$_q_rul_blk" -eq 1 ]; then
         _q_mfound=$((_q_mfound + 1))
       else
         _q_mfmt=$(_q_msg doc_mem_missing)
@@ -2115,9 +2290,11 @@ _q_doctor() {
         fi
         if [ -n "$_q_f_ses" ] && [ -f "$_q_f_ses" ]; then
           # D3: only the newest session block is live -- from the last
-          # "## " heading to EOF. A file with no "## " heading is live in
-          # full (a single-block Son-Oturum is all present tense).
-          awk '{ l[NR] = $0; if ($0 ~ /^## /) s = NR } END { for (i = (s ? s : 1); i <= NR; i++) print l[i] }' "$_q_f_ses"
+          # "## " heading to EOF (a hand-kept Son-Oturum.md lists the newest
+          # block first: its first heading up to the next one). A file with
+          # no "## " heading is live in full (a single-block Son-Oturum is
+          # all present tense).
+          _q_ses_newest "$_q_f_ses"
         fi
       } > "$_q_tokf"
       awk '
@@ -2255,7 +2432,7 @@ _q_doctor() {
       _q_today=$(date +%Y-%m-%d)
       _q_lastc=$(git -C "$_q_mv" log -1 --format=%cs 2>/dev/null || true)
       if [ "$_q_lastc" = "$_q_today" ] && [ -n "$_q_f_ses" ] && [ -f "$_q_f_ses" ]; then
-        if ! awk -v d="$_q_today" '{ l[NR] = $0; if ($0 ~ /^## /) s = NR } END { for (i = (s ? s : 1); i <= NR; i++) if (index(l[i], d)) f = 1; exit !f }' "$_q_f_ses"; then
+        if ! _q_ses_newest "$_q_f_ses" | grep -qF -- "$_q_today"; then
           _q_sfmt=$(_q_msg doc_session_stale)
           # shellcheck disable=SC2059
           _q_line warn "$(_q_msg doc_session)" "$(printf "$_q_sfmt" "$_q_today")"
@@ -3156,8 +3333,10 @@ _q_cmd_init() {
   if [ ! -f "$_q_HOME/templates/$_q_rul_lang/rules.md" ]; then
     _q_rul_lang=en
   fi
+  # A vault whose root CLAUDE.md already carries the rules block (and, below,
+  # the facts block) keeps its contract there: no separate seed file is made.
   if [ -f "$_q_HOME/templates/$_q_rul_lang/rules.md" ] &&
-     [ ! -f "$(_q_rules_path "$_q_v")" ]; then
+     [ ! -f "$(_q_rules_path "$_q_v")" ] && ! _q_cb_has "$_q_v" rules; then
     cp "$_q_HOME/templates/$_q_rul_lang/rules.md" "$(_q_rules_path "$_q_v")"
     _q_changed=1
     _q_rules=1
@@ -3173,7 +3352,7 @@ _q_cmd_init() {
     _q_fts_lang=en
   fi
   if [ -f "$_q_HOME/templates/$_q_fts_lang/facts.md" ] &&
-     [ ! -f "$(_q_facts_path "$_q_v")" ]; then
+     [ ! -f "$(_q_facts_path "$_q_v")" ] && ! _q_cb_has "$_q_v" facts; then
     cp "$_q_HOME/templates/$_q_fts_lang/facts.md" "$(_q_facts_path "$_q_v")"
     _q_changed=1
     _q_facts=1
@@ -5391,14 +5570,52 @@ _q_ctx_text() {
 "
   }
   _q_add_act "$(_q_msg ctx_activity)"
+  # Tail window: the last $_q_limit rows that name a path inside the vault
+  # (an absolute Linux or Windows path is outside it: such rows are left out
+  # before the window is cut), and a path that repeats inside the window keeps
+  # only its newest row. Rows that do not parse (no path) pass through as they
+  # were.
+  _q_act_tail=
   if [ -s "$_q_log" ]; then
     # shellcheck disable=SC2031 # the outer _q_limit; the earlier assignment was in a subshell
-    _q_add_act "$(awk -v n="$_q_limit" '{ line[NR] = $0 } END { s = NR - n + 1; if (s < 1) s = 1; for (i = s; i <= NR; i++) print line[i] }' "$_q_log")"
+    _q_act_tail=$(Q_CTX_V=$_q_v awk -v n="$_q_limit" '
+      function outside(p,   bs, c) {
+        bs = sprintf("%c", 92)
+        if (substr(p, 1, 1) == "/") return (vault == "" || index(p, vault "/") != 1)
+        c = substr(p, 3, 1)
+        if (substr(p, 2, 1) == ":" && (c == "/" || c == bs) && toupper(substr(p, 1, 1)) != tolower(substr(p, 1, 1))) return 1
+        if (substr(p, 1, 2) == bs bs) return 1
+        return 0
+      }
+      BEGIN { vault = ENVIRON["Q_CTX_V"] }
+      {
+        s = $0; k = 0
+        while (k < 3 && (p = index(s, " | ")) > 0) { s = substr(s, p + 3); k++ }
+        path = (k == 3) ? s : ""
+        if (path != "" && outside(path)) next
+        line[++c] = $0; pth[c] = path
+      }
+      END {
+        s = c - n + 1; if (s < 1) s = 1
+        for (i = c; i >= s; i--) {
+          if (pth[i] != "" && (pth[i] in seen)) continue
+          if (pth[i] != "") seen[pth[i]] = 1
+          keep[i] = 1
+        }
+        for (i = s; i <= c; i++) if (keep[i]) print line[i]
+      }
+    ' "$_q_log")
+  fi
+  if [ -n "$_q_act_tail" ]; then
+    _q_add_act "$_q_act_tail"
     # $_q_act_head_lines protects everything added so far (header + the
     # already-bounded tail-lines block, at most $_q_limit lines) from the
-    # cap below -- only the digest table appended next is croppable.
+    # cap below -- only the digest table appended next is croppable. The
+    # table lists at most 15 paths inside the vault, newest first; Read
+    # events do not make it.
     _q_act_head_lines=$(printf '%s' "$_q_act" | LC_ALL=C wc -l | tr -d ' ')
-    _q_add_act "$(awk -f "$_q_HOME/lib/digest.awk" "$_q_log")"
+    _q_act_tbl=$(Q_DG_VAULT=$_q_v awk -v ctx=1 -v maxrows=15 -f "$_q_HOME/lib/digest.awk" "$_q_log")
+    [ -z "$_q_act_tbl" ] || _q_add_act "$_q_act_tbl"
   else
     _q_add_act "$(_q_msg ctx_empty)"
     _q_act_head_lines=$(printf '%s' "$_q_act" | LC_ALL=C wc -l | tr -d ' ')
@@ -5482,6 +5699,21 @@ _q_ctx_text() {
   # A vault file that is a link (or sits in a folder resolving outside the
   # vault) is never read into context, the same test writes get.
   _q_safe_target "$_q_v" "$_q_thr_p" || _q_thr_p=
+  # A valid threads block in the root `Açık Konular.md` is all the context
+  # reads of it: the text and headings around the block stay out. In the
+  # --bridge texts ($_q_cb_mode off/skip) that block is not written into
+  # AGENTS.md/CLAUDE.md at all; a threads file without such a block (Konular.md,
+  # Threads.md) is read whole in every mode, exactly as before.
+  _q_thr_nb=0
+  _q_thr_bt=
+  if [ -n "$_q_thr_p" ] && _q_thr_root_blk "$_q_v" "$_q_thr_p"; then
+    if [ "${_q_cb_mode:-use}" = use ]; then
+      _q_thr_nb=1
+      _q_thr_bt=$(_q_thr_blk_lines "$_q_thr_p")
+    else
+      _q_thr_p=
+    fi
+  fi
   if [ -f "$_q_thr_p" ]; then
     _q_pin_extract "$_q_thr_p"
   fi
@@ -5502,18 +5734,26 @@ _q_ctx_text() {
   _q_rul_hint=
   _q_rul_path=$(_q_rules_path "$_q_v")
   _q_safe_target "$_q_v" "$_q_rul_path" || _q_rul_path=
-  if [ -f "$_q_rul_path" ]; then
+  _q_rul_h=
+  if _q_cb_has "$_q_v" rules; then
+    # The rules block of the root CLAUDE.md is the source -- the rules file
+    # is not read, in any mode. In both --bridge texts ($_q_cb_mode off for
+    # AGENTS.md, skip for CLAUDE.md) nothing of the rules is printed: the block
+    # is already in CLAUDE.md, and AGENTS.md does not repeat it.
+    _q_rul_path=$_q_v/CLAUDE.md
+    [ "${_q_cb_mode:-use}" != use ] || _q_rul_h=$(_q_cb_blk "$_q_v" rules | awk '/^#/ { print }')
+  elif [ -f "$_q_rul_path" ]; then
     _q_rul_h=$(awk '/^#/ { print }' "$_q_rul_path")
-    if [ -n "$_q_rul_h" ]; then
-      _q_rul="$(_q_msg ctx_rules)
+  fi
+  if [ -n "$_q_rul_h" ]; then
+    _q_rul="$(_q_msg ctx_rules)
 $_q_rul_h
 "
-      # Headings only, so one line names the file that holds the full text.
-      # It is added at the end, from the slack every section left (below).
-      # ctx_rules_hint is the controlled i18n template (one %s: the file name).
-      # shellcheck disable=SC2059
-      _q_rul_hint=$(printf "$(_q_msg ctx_rules_hint)" "${_q_rul_path##*/}")
-    fi
+    # Headings only, so one line names the file that holds the full text.
+    # It is added at the end, from the slack every section left (below).
+    # ctx_rules_hint is the controlled i18n template (one %s: the file name).
+    # shellcheck disable=SC2059
+    _q_rul_hint=$(printf "$(_q_msg ctx_rules_hint)" "${_q_rul_path##*/}")
   fi
   _q_rul_rez=0
   if [ -n "$_q_rul" ]; then
@@ -5535,18 +5775,18 @@ $_q_rul_h
     # count that can only overestimate (file size + 100), so ctx_max stays
     # the hard cap.
     _q_dropfmt=$(_q_msg ctx_threads_dropped)
-    _q_thr_fsz=$(wc -c < "$_q_thr_p" | tr -d ' ')
+    _q_thr_fsz=$(_q_thr_emit "$_q_thr_p" | wc -c | tr -d ' ')
     _q_dropsz=$(printf '%s\n' "$_q_dropfmt" | LC_ALL=C wc -c | tr -d ' ')
     _q_dropsz=$((_q_dropsz + ${#_q_thr_fsz} + 3))
     _q_nbudget=$((_q_budget - _q_dropsz))
     _q_thr=$( {
       printf '%s\n' "$_q_marker"
       printf '%s\n' "$_q_hdr"
-      awk '
+      _q_thr_emit "$_q_thr_p" | awk '
         /<!-- (knotlog|quipu):pin:start -->/ { p = 1 }
         p { if (/<!-- (knotlog|quipu):pin:end -->/) { p = 0 }; next }
         { print }
-      ' "$_q_thr_p"
+      '
     } | LC_ALL=C awk -v budget="$_q_budget" -v nbudget="$_q_nbudget" -v nmin="$_q_dropsz" -v dfmt="$_q_dropfmt" '
       NR == 1 { m = $0; next }
       { line[++cnt] = $0; total += length($0) + 1 }
@@ -5617,20 +5857,26 @@ $_q_thr"
   _q_fts=
   _q_fts_path=$(_q_facts_path "$_q_v")
   _q_safe_target "$_q_v" "$_q_fts_path" || _q_fts_path=
-  if [ -f "$_q_fts_path" ]; then
+  _q_fts_h=
+  if _q_cb_has "$_q_v" facts; then
+    # The facts block of the root CLAUDE.md is the source (an adopted record
+    # by definition), the facts file is not read; in both --bridge texts
+    # (off, skip) it is not repeated.
+    [ "${_q_cb_mode:-use}" != use ] || _q_fts_h=$(_q_cb_blk "$_q_v" facts | awk '/^- / { print }')
+  elif [ -f "$_q_fts_path" ]; then
     _q_facts_adopted "$_q_fts_path"
     if [ "$_q_fa" -eq 1 ]; then
       _q_fts_h=$(awk '/^- / { print }' "$_q_fts_path")
-      if [ -n "$_q_fts_h" ]; then
-        _q_fts="$(_q_msg ctx_facts)
+    fi
+  fi
+  if [ -n "$_q_fts_h" ]; then
+    _q_fts="$(_q_msg ctx_facts)
 $_q_fts_h
 "
-        _q_fts_room
-        _q_fts_len=$(printf '%s\n' "$_q_fts" | LC_ALL=C wc -c | tr -d ' ')
-        if [ "$_q_fts_len" -gt "$_q_fts_bud" ]; then
-          _q_fts=
-        fi
-      fi
+    _q_fts_room
+    _q_fts_len=$(printf '%s\n' "$_q_fts" | LC_ALL=C wc -c | tr -d ' ')
+    if [ "$_q_fts_len" -gt "$_q_fts_bud" ]; then
+      _q_fts=
     fi
   fi
 
@@ -6255,6 +6501,17 @@ _q_cmd_context() {
     UserPromptSubmit|BeforeAgent) _q_now_only=1 ;;
     *) _q_now_only= ;;
   esac
+  # --bridge writes two texts. When CLAUDE.md holds a rules or facts block, NEITHER
+  # text repeats it (CLAUDE.md carries it itself, AGENTS.md leaves it out); a
+  # valid root threads block is not written into either. Without such blocks
+  # both texts are what they always were.
+  _q_text_ag=
+  if [ "$_q_bridge" -eq 1 ]; then
+    _q_cb_mode=off
+    _q_ctx_text
+    _q_text_ag=$_q_text
+    _q_cb_mode=skip
+  fi
   _q_ctx_text
 
   # Synthetic turn: the agent host fires the prompt hook for its own messages
@@ -6383,10 +6640,11 @@ ${_q_text}"
     : >> "$_q_v/AGENTS.md"
     : >> "$_q_v/CLAUDE.md"
     _q_ctx_body="$_q_v/$_q_SD/context-body.tmp"
-    printf '%s' "$_q_text" > "$_q_ctx_body"
+    printf '%s' "$_q_text_ag" > "$_q_ctx_body"
     awk -v start='<!-- knotlog:context:start -->' -v end='<!-- knotlog:context:end -->' \
       -f "$_q_HOME/lib/block.awk" "$_q_v/AGENTS.md" < "$_q_ctx_body" > "$_q_v/$_q_SD/agents.tmp" \
       && mv "$_q_v/$_q_SD/agents.tmp" "$_q_v/AGENTS.md"
+    printf '%s' "$_q_text" > "$_q_ctx_body"
     awk -v start='<!-- knotlog:context:start -->' -v end='<!-- knotlog:context:end -->' \
       -f "$_q_HOME/lib/block.awk" "$_q_v/CLAUDE.md" < "$_q_ctx_body" > "$_q_v/$_q_SD/claude.tmp" \
       && mv "$_q_v/$_q_SD/claude.tmp" "$_q_v/CLAUDE.md"
@@ -6539,7 +6797,8 @@ _q_cmd_remember() {
     exit 0
   fi
 
-  _q_digest=$(printf '%s\n' "$_q_slice" | awk -v mode=digest -f "$_q_HOME/lib/digest.awk")
+  # Paths outside the vault and the private folder are masked in the digest.
+  _q_digest=$(printf '%s\n' "$_q_slice" | Q_DG_VAULT=$_q_v Q_DG_MASK=$(_q_msg digest_masked) Q_DG_PRIV=$_q_priv_dir awk -v mode=digest -f "$_q_HOME/lib/digest.awk")
   _q_last=$(printf '%s\n' "$_q_slice" | awk 'END{print}')
 
   _q_first=$(printf '%s\n' "$_q_digest" | awk -F"$_q_tab" '$1=="RANGE"{print $2; exit}')
@@ -6617,7 +6876,8 @@ _q_cmd_remember() {
   _q_threads_f=$(_q_threads_path "$_q_v")
   _q_safe_target "$_q_v" "$_q_threads_f" || _q_die err_unsafe_write 1 "$_q_threads_f"
   [ -f "$_q_threads_f" ] || : > "$_q_threads_f"
-  if ! awk 'index($0, "knotlog:threads:start") || index($0, "quipu:threads:start") { found = 1 } END { exit !found }' "$_q_threads_f"; then
+  if ! awk 'index($0, "knotlog:threads:start") || index($0, "quipu:threads:start") { found = 1 } END { exit !found }' "$_q_threads_f" \
+    && ! _q_blk_in "$_q_threads_f" threads; then
     {
       printf '%s\n' '<!-- knotlog:threads:start -->'
       printf '### %s\n' "$(_q_msg threads_head_active)"
@@ -6632,6 +6892,14 @@ _q_cmd_remember() {
   _q_ls_body="$_q_day · $_q_count $(_q_msg remember_events) · $_q_rel"
   _q_ls_f=$(_q_session_file "$_q_v")
   _q_safe_target "$_q_v" "$_q_ls_f" || _q_die err_unsafe_write 1 "$_q_ls_f"
+  if _q_ses_hand "$_q_ls_f"; then
+    # Son-Oturum.md is the user's own, in any format, and remember never
+    # writes it: no pointer block, no card, not even an empty-file touch --
+    # and when it does not exist, it is not created either. Other session
+    # files (Last-Session.md) keep the old rules below.
+    # The day's session note above and the watermark below are unaffected.
+    :
+  else
   : >> "$_q_ls_f"
   if [ -n "$_q_sid" ]; then
     # Per-session handoff card (lib/card.awk): this session's card only,
@@ -6642,6 +6910,7 @@ _q_cmd_remember() {
     printf '%s\n' "$_q_ls_body" | awk -v tail=" · $_q_sid_id" -v head="## $_q_day $_q_now · $_q_sid_cl · $_q_sid_id" -f "$_q_HOME/lib/card.awk" "$_q_ls_f" > "$_q_v/$_q_SD/lastsession.tmp" && mv "$_q_v/$_q_SD/lastsession.tmp" "$_q_ls_f"
   else
     printf '%s\n' "$_q_ls_body" | awk -f "$_q_HOME/lib/block.awk" "$_q_ls_f" > "$_q_v/$_q_SD/lastsession.tmp" && mv "$_q_v/$_q_SD/lastsession.tmp" "$_q_ls_f"
+  fi
   fi
 
   printf '%s\n' "$_q_last" > "$_q_wm"
@@ -6974,10 +7243,10 @@ _q_note_thread_write() {
     { line[NR] = $0 }
     END {
       s = 0
-      for (i = 1; i <= NR; i++) if ((index(line[i], "knotlog:threads:start") || index(line[i], "quipu:threads:start"))) { s = i; break }
+      for (i = 1; i <= NR; i++) { t = line[i]; sub(/[ \t\r]+$/, "", t); if (index(line[i], "knotlog:threads:start") || index(line[i], "quipu:threads:start") || t == "<!-- konular:start -->") { s = i; break } }
       if (s == 0) exit 1
       e = 0
-      for (i = s + 1; i <= NR; i++) if ((index(line[i], "knotlog:threads:end") || index(line[i], "quipu:threads:end"))) { e = i; break }
+      for (i = s + 1; i <= NR; i++) { t = line[i]; sub(/[ \t\r]+$/, "", t); if (index(line[i], "knotlog:threads:end") || index(line[i], "quipu:threads:end") || t == "<!-- konular:end -->") { e = i; break } }
       if (e == 0) exit 1
       a = 0
       for (i = s + 1; i < e; i++) {
@@ -8555,7 +8824,7 @@ _q_cmd_links() {
 _q_digest_render() {
   [ -f "$2" ] || return 1
   awk -v day="$1" 'substr($0, 1, 10) == day' "$2" > "$4"
-  _q_fact=$(awk -v mode=digest -f "$_q_HOME/lib/digest.awk" "$4")
+  _q_fact=$(Q_DG_VAULT=$_q_v Q_DG_MASK=$(_q_msg digest_masked) Q_DG_PRIV=$_q_priv_dir awk -v mode=digest -f "$_q_HOME/lib/digest.awk" "$4")
   _q_count=$(printf '%s\n' "$_q_fact" | awk -F"$(printf '\t')" '$1=="RANGE"{print $4;exit}')
   if [ -z "$_q_count" ] || [ "$_q_count" = 0 ]; then
     return 1
@@ -9585,6 +9854,9 @@ _q_compact_session() {
   # archive. Silent when there is nothing to move. $2: 1 = apply.
   _q_cs_f=$(_q_session_file "$_q_v")
   [ -f "$_q_cs_f" ] || return 0
+  # Son-Oturum.md is the user's own file: compact never touches it, in any
+  # format (the threads file is handled as before).
+  ! _q_ses_hand "$_q_cs_f" || return 0
   _q_cs_tab=$(printf '\t')
   _q_cs_res=$(awk -v keep="$1" -v tab="$_q_cs_tab" '/^## /{n++; h[n]=NR} END{if(n>keep) print h[1] tab ((keep==0) ? NR : h[n-keep+1]-1) tab n-keep tab n}' "$_q_cs_f")
   [ -n "$_q_cs_res" ] || return 0
@@ -9680,8 +9952,8 @@ _q_cmd_compact() {
     {
       l = $0
       if (substr(l, length(l), 1) == cr) l = substr(l, 1, length(l) - 1)
-      if ((index(l, "<!-- knotlog:threads:start -->") == 1 || index(l, "<!-- quipu:threads:start -->") == 1) && !endseen) { started = 1; inblock = 1; next }
-      if ((index(l, "<!-- knotlog:threads:end -->") == 1 || index(l, "<!-- quipu:threads:end -->") == 1) && inblock) { inblock = 0; endseen = 1; insec = 0; next }
+      if ((index(l, "<!-- knotlog:threads:start -->") == 1 || index(l, "<!-- quipu:threads:start -->") == 1 || l == "<!-- konular:start -->") && !endseen) { started = 1; inblock = 1; next }
+      if ((index(l, "<!-- knotlog:threads:end -->") == 1 || index(l, "<!-- quipu:threads:end -->") == 1 || l == "<!-- konular:end -->") && inblock) { inblock = 0; endseen = 1; insec = 0; next }
       if (!inblock) next
       h = 0
       while (substr(l, h + 1, 1) == "#") h++

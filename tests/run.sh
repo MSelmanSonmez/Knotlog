@@ -1690,19 +1690,20 @@ printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | not.md' >> "$TMP/vr539/.k
 QUIPU_VAULT="$TMP/vr539" QUIPU_LANG=tr sh "$ROOT/knotlog" remember >/dev/null 2>&1
 t; assert_eq "T-539: a Turkish vault gets no root Last-Session.md" 'no' \
   "$([ -f "$TMP/vr539/Last-Session.md" ] && printf yes || printf no)"
-t; assert_eq "T-539: the companion-folder Son-Oturum.md receives the block, user text kept" 'yes' \
+t; assert_eq "T-539 (Y5): the hand-kept companion-folder Son-Oturum.md gets no block and no card, user text kept" 'yes' \
   "$(grep -qF 'elle yazilmis satir' "$TMP/vr539/🔮 Asistan/Son-Oturum.md" \
-     && [ "$(grep -c 'knotlog:start' "$TMP/vr539/🔮 Asistan/Son-Oturum.md")" = 1 ] && printf yes || printf no)"
-t; assert_eq "T-539: the summary line uses the vault language" 'yes' \
-  "$(grep -qF " $(awk -F= '$1 == "remember_events" { sub(/^[^=]*=/, ""); print; exit }' "$ROOT/i18n/tr.txt") · " \
-       "$TMP/vr539/🔮 Asistan/Son-Oturum.md" && printf yes || printf no)"
-# Control: with no session file anywhere, remember creates the vault-language
-# name at the root -- Son-Oturum.md here, Last-Session.md in an en vault (vr35).
+     && [ "$(grep -c 'knotlog:start' "$TMP/vr539/🔮 Asistan/Son-Oturum.md")" = 0 ] \
+     && [ "$(wc -l < "$TMP/vr539/🔮 Asistan/Son-Oturum.md" | tr -d ' ')" = 3 ] && printf yes || printf no)"
+# Contract (Y5): remember never writes Son-Oturum.md and never creates it --
+# with no session file anywhere, no Son-Oturum.md and no Last-Session.md appear
+# in a Turkish vault (Last-Session.md in an en vault, vr35, is unchanged).
 rm -f "$TMP/vr539/🔮 Asistan/Son-Oturum.md"
 printf '%s\n' '2026-08-20T10:01 | PostToolUse | Read | baska.md' >> "$TMP/vr539/.knotlog/activity.log"
 QUIPU_VAULT="$TMP/vr539" QUIPU_LANG=tr sh "$ROOT/knotlog" remember >/dev/null 2>&1
-t; assert_eq "T-539: with no session file, the Turkish name is created at the root" 'yes' \
-  "$([ -f "$TMP/vr539/Son-Oturum.md" ] && [ ! -f "$TMP/vr539/Last-Session.md" ] && printf yes || printf no)"
+t; assert_eq "T-539 (Y5): with no session file, remember creates no Son-Oturum.md and no Last-Session.md" 'no no' \
+  "$([ -f "$TMP/vr539/Son-Oturum.md" ] && printf yes || printf no) $([ -f "$TMP/vr539/Last-Session.md" ] && printf yes || printf no)"
+t; assert_eq "T-539 (Y5): ...nor in the companion folder" 'no' \
+  "$([ -f "$TMP/vr539/🔮 Asistan/Son-Oturum.md" ] && printf yes || printf no)"
 
 mkrem vr36
 printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | 500-Knowledge/not.md' >> "$TMP/vr36/.knotlog/activity.log"
@@ -7192,25 +7193,33 @@ assert_eq "D2 T-385: excluded shapes and existing paths exit 0" '0' "$RC"
 t; assert_eq "D2 T-385: no path row for excluded shapes or existing targets" '0' \
   "$(awk -F"$TAB" -v n="$(mtr doc_paths)" '$2 == n { c++ } END { print c + 0 }' "$TMP/td2x.out")"
 
-# T-386 (D3): the live/historical split inside Son-Oturum. A dead path in an
+# T-386 (D3, Y3): the live/historical split inside a hand-kept Son-Oturum.md,
+# whose NEWEST block is on top (the first "## " section). A dead path in an
 # OLD block is history and stays silent; the same dead path in the NEWEST
-# block (the last "## " section) warns. Both halves tested, in order.
+# block warns. Both halves tested, in order.
 mkenmem td3 tr
 cat > "$TMP/td3/Son-Oturum.md" <<'EOF'
-## 2026-09-01
-
-eski blok `🗂️ Projeler/OlmayanProje/eski.md`
-
 ## 2026-09-02
 
 yeni blok
+
+## 2026-09-01
+
+eski blok `🗂️ Projeler/OlmayanProje/eski.md`
 EOF
 t; (cd "$TMP/td3" && "$ROOT/knotlog" doctor) >"$TMP/td3a.out" 2>&1; RC=$?
 assert_eq "D3 T-386: a dead path in the historical block exits 0" '0' "$RC"
 t; assert_eq "D3 T-386: the historical block produces no path row" '0' \
   "$(awk -F"$TAB" -v n="$(mtr doc_paths)" '$2 == n { c++ } END { print c + 0 }' "$TMP/td3a.out")"
-cat >> "$TMP/td3/Son-Oturum.md" <<'EOF'
+cat > "$TMP/td3/Son-Oturum.md" <<'EOF'
+## 2026-09-02
+
+yeni blok
 ayni olumlu yol `🗂️ Projeler/OlmayanProje/eski.md` en yeni blokta
+
+## 2026-09-01
+
+eski blok `🗂️ Projeler/OlmayanProje/eski.md`
 EOF
 t; (cd "$TMP/td3" && "$ROOT/knotlog" doctor) >"$TMP/td3b.out" 2>&1; RC=$?
 assert_eq "D3 T-386: the same path in the newest block warns, exit stays 0" '0' "$RC"
@@ -7703,19 +7712,19 @@ t; OUT416=$(QUIPU_VAULT="$TMP/vf416" sh "$ROOT/knotlog" init --no-prompt 2>&1); 
 assert_eq "B5 T-416: init exits 0" '0' "$RC"
 t; assert_eq "B5 T-416: init prints the facts line" 'yes' \
   "$(printf '%s\n' "$OUT416" | grep -qF "$(mtr init_facts)" && printf yes || printf no)"
-t; assert_eq "B5 T-416: Gerçekler.md exists at the vault root" 'yes' \
-  "$([ -f "$TMP/vf416/Gerçekler.md" ] && printf yes || printf no)"
+t; assert_eq "B5 T-416: Temeller.md exists at the vault root (Y7)" 'yes' \
+  "$([ -f "$TMP/vf416/Temeller.md" ] && [ ! -f "$TMP/vf416/Gerçekler.md" ] && printf yes || printf no)"
 t; assert_eq "B5 T-416: the seed is byte-identical to the tr template" 'yes' \
-  "$(cmp -s "$TMP/vf416/Gerçekler.md" "$ROOT/templates/tr/facts.md" && printf yes || printf no)"
-printf -- '- Karar: test gerçeği\n' >> "$TMP/vf416/Gerçekler.md"
+  "$(cmp -s "$TMP/vf416/Temeller.md" "$ROOT/templates/tr/facts.md" && printf yes || printf no)"
+printf -- '- Karar: test gerçeği\n' >> "$TMP/vf416/Temeller.md"
 t; OUT416B=$(QUIPU_VAULT="$TMP/vf416" sh "$ROOT/knotlog" init --no-prompt 2>&1)
 assert_eq "B5 T-416: the second init is idempotent" "$(mtr init_idem)" \
   "$(printf '%s\n' "$OUT416B" | head -n1)"
 t; assert_eq "B5 T-416: the edited facts file is never overwritten" 'yes' \
-  "$(grep -qF 'test gerçeği' "$TMP/vf416/Gerçekler.md" && printf yes || printf no)"
+  "$(grep -qF 'test gerçeği' "$TMP/vf416/Temeller.md" && printf yes || printf no)"
 
 # T-417: the resolver tolerates the other language's spelling -- a tr vault
-# already holding Facts.md keeps it; init must NOT seed a fresh Gerçekler.md
+# already holding Facts.md keeps it; init must NOT seed a fresh Temeller.md
 # next to it (two live fact files are the disease the rules template's
 # record-discipline block forbids).
 mkvault vf417
@@ -7723,7 +7732,7 @@ printf 'lang=tr\n' > "$TMP/vf417/.knotlog/config"
 printf '# Facts\n- Decision: kept\n' > "$TMP/vf417/Facts.md"
 t; OUT417=$(QUIPU_VAULT="$TMP/vf417" sh "$ROOT/knotlog" init --no-prompt 2>&1)
 assert_eq "B5 T-417: an existing Facts.md wins over the localized seed" 'yes' \
-  "$([ ! -f "$TMP/vf417/Gerçekler.md" ] && printf yes || printf no)"
+  "$([ ! -f "$TMP/vf417/Temeller.md" ] && [ ! -f "$TMP/vf417/Gerçekler.md" ] && printf yes || printf no)"
 t; assert_eq "B5 T-417: no facts line when a facts file already exists" 'no' \
   "$(printf '%s\n' "$OUT417" | grep -qF "$(mtr init_facts)" && printf yes || printf no)"
 
@@ -7789,7 +7798,7 @@ t; assert_eq "B5 T-422: doctor prints the seeded count" 'yes' \
   "$( (cd "$TMP/vf422" && "$ROOT/knotlog" doctor) 2>&1 | \
      awk -F"$TAB" -v s="$(mtr doc_ok)" -v d="$(memfmt tr doc_facts_n 2)" \
          '$1 == s && $2 == "facts" && $3 == d { f = 1 } END { exit !f }' && printf yes || printf no)"
-printf -- '- Karar: bir gerçek daha\n' >> "$TMP/vf422/Gerçekler.md"
+printf -- '- Karar: bir gerçek daha\n' >> "$TMP/vf422/Temeller.md"
 t; assert_eq "B5 T-422: the count follows the file" 'yes' \
   "$( (cd "$TMP/vf422" && "$ROOT/knotlog" doctor) 2>&1 | \
      awk -F"$TAB" -v d="$(memfmt tr doc_facts_n 3)" \
@@ -7810,7 +7819,7 @@ t; assert_eq "B5 T-422: the count follows the file" 'yes' \
 mkvault vf423
 printf 'lang=tr\n' > "$TMP/vf423/.knotlog/config"
 QUIPU_VAULT="$TMP/vf423" sh "$ROOT/knotlog" init --no-prompt >/dev/null 2>&1
-printf -- '- Karar: %s\n' "$(printf 'a%.0s' $(seq 1 160))" >> "$TMP/vf423/Gerçekler.md"
+printf -- '- Karar: %s\n' "$(printf 'a%.0s' $(seq 1 160))" >> "$TMP/vf423/Temeller.md"
 awk 'BEGIN { for (i = 1; i <= 60; i++) printf "thread line %03d padding padding padding\n", i }' \
   > "$TMP/vf423/Konular.md"
 t; CTX423=$(QUIPU_CTX_MAX=800 QUIPU_VAULT="$TMP/vf423" sh "$ROOT/knotlog" context); RC=$?
@@ -8768,7 +8777,7 @@ t; assert_eq "T-486: no truncation marker appears" 'no' \
 
 # T-487 (regression): a small, well-under-cap activity section is
 # byte-identical to a direct header+log+digest reconstruction built from
-# the SAME digest.awk this feature reuses -- proving the cap is a true
+# the SAME context-mode digest.awk this feature reuses -- proving the cap is a true
 # no-op below the threshold (the ordinary case for every existing vault).
 mkvault vact487
 QUIPU_VAULT="$TMP/vact487" sh "$ROOT/knotlog" capture --event PostToolUse --tool Edit --path a.md >/dev/null 2>&1
@@ -8777,7 +8786,7 @@ LOG487="$TMP/vact487/.knotlog/activity.log"
 {
   mi18n en ctx_activity
   cat "$LOG487"
-  awk -f "$ROOT/lib/digest.awk" "$LOG487"
+  Q_DG_VAULT="$TMP/vact487" awk -v ctx=1 -v maxrows=15 -f "$ROOT/lib/digest.awk" "$LOG487"
 } > "$TMP/vact487-expected.txt"
 QUIPU_LANG=en QUIPU_VAULT="$TMP/vact487" "$ROOT/knotlog" context | \
   awk -v s="$(mi18n en ctx_activity)" -v e="$(mi18n en ctx_index)" '$0==s{f=1} $0==e{f=0} f' \
@@ -13541,10 +13550,10 @@ fi
 # T-1118: a Turkish vault reads [olgu] and Tercih/Karar/Konvansiyon and writes (kaynak: ...).
 mkvault s118; QUIPU_VAULT="$TMP/s118" sh "$ROOT/knotlog" init --plain --no-prompt --user Ada --lang tr </dev/null >/dev/null 2>&1
 printf -- '- Karar: Quipu sıfır bağımlılıkla kalır [olgu]\n- Not: etiketsiz [olgu]\n' > "$TMP/s118/700-Sessions/2026-10-01.md"
-printf -- '- Karar: ÇEKİRDEK bir olgu [çekirdek]\n' >> "$TMP/s118/Gerçekler.md"
+printf -- '- Karar: ÇEKİRDEK bir olgu [çekirdek]\n' >> "$TMP/s118/Temeller.md"
 (DSL=tr; dsl s118 --apply) >/dev/null
 t; assert_eq "T-1118: tr vault: [olgu] moved with (kaynak: ...), untagged left, [çekirdek] reached the core block" '1 0 1' \
-  "$(grep -cF -- '- Karar: Quipu sıfır bağımlılıkla kalır (kaynak: 700-Sessions/2026-10-01.md)' "$TMP/s118/Gerçekler.md") $(grep -cF 'etiketsiz' "$TMP/s118/Gerçekler.md") $(grep -cF -- '- Karar: ÇEKİRDEK bir olgu (kaynak: Gerçekler.md)' "$TMP/s118/850-Companion/companion.md")"
+  "$(grep -cF -- '- Karar: Quipu sıfır bağımlılıkla kalır (kaynak: 700-Sessions/2026-10-01.md)' "$TMP/s118/Temeller.md") $(grep -cF 'etiketsiz' "$TMP/s118/Temeller.md") $(grep -cF -- '- Karar: ÇEKİRDEK bir olgu (kaynak: Temeller.md)' "$TMP/s118/850-Companion/companion.md")"
 
 # T-1119: a line written by `knotlog note` ("- HH:MM text") reaches the facts file without the clock stamp.
 sec_init s119
