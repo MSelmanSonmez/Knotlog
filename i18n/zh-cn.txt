@@ -9,6 +9,7 @@ usage_search=  search    在索引上进行折叠词法 + BM25 搜索（--brief�
 usage_init=  init      创建 .knotlog/ 和 AGENTS.md 桥接块（--scope core|goals|money|body|mind|full；可重复）
 usage_install=  install   创建 <user> 的 Knotlog 知识库，并将此检出链接到 PATH（--no-link 用于包装脚本；--force 替换他人的命令链接；--no-git 不把知识库初始化为 git 仓库；--tone <slug> 设置语气预设；创建知识库本地的 repair-hooks 入口）
 usage_uninstall=  uninstall 从 PATH 中移除 `knotlog` 命令；绝不触碰你的知识库（--dry-run 仅预览）
+usage_context_query=  context --query 文本 [--project 名称] [--machine 名称] [--as-of 日期]  把最多五条匹配且有效的笔记加入上下文,不超过 ctx_max(可选,只读;--json 事件 保持 hook 格式)
 usage_context=  context   为智能体打印会话记忆上下文
 help_profile=            config：profile=normal|economical|manual 用于精简钩子上下文（见 REFERENCE）
 help_write_approval=            config：write_approval=on 让 note / note --thread 等待审核（knotlog pending；见 REFERENCE）
@@ -30,6 +31,10 @@ usage_archive=  archive   将已关闭的标题从 Threads.md 移入归档（--l
 usage_compact=  compact   将 Threads.md 中旧的 "Closed threads" 条目无损移入归档（默认为试运行；--apply 写入；--keep N 保留最新的 N 条，默认 20；最近会话文件也保留最新的 N 个会话块，默认 5）
 err_unknown=未知命令：
 err_no_vault=未找到知识库（缺少 .knotlog/）；请运行：knotlog init
+err_ctx_query_opts=--project、--machine 和 --as-of 只能与 --query 一起使用
+err_ctx_query_base=context --query: 不含匹配笔记的上下文为 %s 字节,而 ctx_max 为 %s;未输出任何内容(请调高 ctx_max,或不带 --query 运行)
+ctx_query_head=相关笔记 (context --query):
+ctx_query_skip=context --query: 某个文件名或文件夹名含有控制字符;未添加任何笔记
 err_missing_arg=缺少必需的参数
 err_unknown_flag=未知标志：%s
 err_note_args=note 只接受一个带引号的文本参数

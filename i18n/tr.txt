@@ -9,6 +9,7 @@ usage_search=  search    indeks üzerinde katlanmış sözcüksel + BM25 arama (
 usage_init=  init      .knotlog/ ve AGENTS.md köprü bloğunu kur (--scope core|goals|money|body|mind|full; tekrarlanabilir)
 usage_install=  install   <kullanıcı>'nın Knotlog kasasını kur ve checkout'u PATH'e bağla (--no-link: sarmalayıcılar için; --force yabancı komut bağlantısını değiştirir; --no-git: kasayı git deposu yapma; --tone <slug>: üslup preseti ayarla; kasa içinde repair-hooks girişleri oluşturur)
 usage_uninstall=  uninstall `knotlog` komutunu PATH'ten kaldır; kasasına asla dokunmaz (--dry-run: önizleme)
+usage_context_query=  context --query METİN [--project AD] [--machine AD] [--as-of TARİH]  eşleşen güncel notlardan en fazla beşini bağlama ekler, ctx_max içinde (isteğe bağlı, salt okunur; --json OLAY hook biçimini korur)
 usage_context=  context   ajan için oturum hafızası bağlamını bas
 help_profile=            config: profile=normal|economical|manual hook bağlamını kısar (bkz. REFERENCE)
 help_write_approval=            config: write_approval=on, note / note --thread yazılarını onaya bekletir (knotlog pending; bkz. REFERENCE)
@@ -30,6 +31,10 @@ usage_archive=  archive   Konular.md'den kapanmış bir başlığı arşive taş
 usage_compact=  compact   Konular.md'nin "Kapanan konular" bölümündeki eski girdileri kayıpsız arşive taşır (varsayılan kuru çalıştırma; --apply yazar; --keep N en yeni N girdiyi bırakır, varsayılan 20; son oturum dosyasında da en yeni N oturum bloğu kalır, varsayılan 5)
 err_unknown=bilinmeyen komut:
 err_no_vault=kasa bulunamadı (.knotlog/ yok); çalıştır: knotlog init
+err_ctx_query_opts=--project, --machine ve --as-of yalnızca --query ile çalışır
+err_ctx_query_base=context --query: eşleşen not olmadan bağlam %s bayt, ctx_max ise %s; hiçbir şey yazdırılmadı (ctx_max değerini artırın ya da --query olmadan çalıştırın)
+ctx_query_head=İlgili notlar (context --query):
+ctx_query_skip=context --query: bir dosya ya da klasör adında kontrol karakteri var; hiçbir not eklenmedi
 err_missing_arg=zorunlu argüman eksik
 err_unknown_flag=bilinmeyen bayrak: %s
 err_note_args=note tam olarak bir tırnaklı metin argümanı alır

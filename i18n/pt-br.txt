@@ -9,6 +9,7 @@ usage_search=  search    busca lexical normalizada + BM25 sobre o índice (--bri
 usage_init=  init      cria o .knotlog/ e o bloco de ponte do AGENTS.md (--scope core|goals|money|body|mind|full; repetível)
 usage_install=  install   cria o cofre Knotlog de <user> e liga este checkout ao PATH (--no-link para wrappers; --force substitui um link de comando alheio; --no-git para não tornar o cofre um repositório git; --tone <slug> para definir um preset de tom; cria os pontos de entrada repair-hooks locais do cofre)
 usage_uninstall=  uninstall remove o comando `knotlog` do PATH; nunca toca no seu cofre (--dry-run para simular)
+usage_context_query=  context --query TEXTO [--project NOME] [--machine NOME] [--as-of DATA]  adiciona ao contexto até cinco notas vigentes que combinem, dentro de ctx_max (opcional, somente leitura; --json EVENTO mantém o formato do hook)
 usage_context=  context   imprime o contexto de memória da sessão para o agente
 help_profile=            config: profile=normal|economical|manual reduz o contexto dos hooks (veja REFERENCE)
 help_write_approval=            config: write_approval=on deixa note / note --thread aguardando revisão (knotlog pending; ver REFERENCE)
@@ -30,6 +31,10 @@ usage_archive=  archive   move um título encerrado do Threads.md para o arquivo
 usage_compact=  compact   move entradas antigas de "Closed threads" do Threads.md para o arquivo, sem perdas (simulação por padrão; --apply grava; --keep N mantém as N mais novas, padrão 20; o arquivo da última sessão também mantém seus N blocos de sessão mais novos, padrão 5)
 err_unknown=comando desconhecido:
 err_no_vault=nenhum cofre encontrado (falta o .knotlog/); execute: knotlog init
+err_ctx_query_opts=--project, --machine e --as-of só funcionam com --query
+err_ctx_query_base=context --query: o contexto sem notas correspondentes tem %s bytes, mas ctx_max é %s; nada foi impresso (aumente ctx_max ou execute sem --query)
+ctx_query_head=Notas relacionadas (context --query):
+ctx_query_skip=context --query: o nome de um arquivo ou pasta contém um caractere de controle; nenhuma nota foi adicionada
 err_missing_arg=falta um argumento obrigatório
 err_unknown_flag=flag desconhecida: %s
 err_note_args=note aceita exatamente um argumento de texto entre aspas

@@ -201,7 +201,7 @@ left it says so and changes nothing.
 | `knotlog links` | print a note's outgoing/incoming `[[wikilinks]]` |
 | `knotlog decisions [--project NAME] [--machine NAME] [--as-of YYYY-MM-DD]` | read-only TSV of opt-in decision events and their state on a date; writes nothing and needs no index; see [Decisions](#decisions) |
 | `knotlog review [--project NAME] [--machine NAME] [--as-of YYYY-MM-DD]` | read-only TSV of only the decision events that need attention; writes nothing and needs no index; see [Review of decision events](#review-of-decision-events) |
-| `knotlog context` | recent-session context; `--json EVENT` emits the hook envelope; `--cursor` (with `--json`) emits Cursor's `additional_context` shape instead; `--antigravity` (with `--json SessionStart` or `Stop`) emits Antigravity's shapes; `--bridge` writes it to AGENTS.md; approved lessons ride along (see [Review loop](#review-loop), `lessons=`) |
+| `knotlog context` | recent-session context; `--json EVENT` emits the hook envelope; `--cursor` (with `--json`) emits Cursor's `additional_context` shape instead; `--antigravity` (with `--json SessionStart` or `Stop`) emits Antigravity's shapes; `--bridge` writes it to AGENTS.md; approved lessons ride along (see [Review loop](#review-loop), `lessons=`); opt-in `--query TEXT [--project NAME] [--machine NAME] [--as-of YYYY-MM-DD]` adds up to five matching live notes within `ctx_max`, read only (see [Context query](#context-query)) |
 | `knotlog remember` | mechanical digest: `activity.log` → `<sessions>/YYYY-MM-DD.md` + a pointer block in the session file doctor reads (`Last-Session.md`, `Son-Oturum.md` in a Turkish vault) (`--dry-run`/`--git`/`--limit`) |
 | `knotlog note "<text>"` | appends one line (`- HH:MM <text>`) to today's session reflection block, after the existing lines of the first heading; never rewrites other lines; shares `remember`'s lock; the session note never enters context, so no budget check applies; a secret-shaped text is refused (exit 4) and, with `write_approval=on`, the line is queued instead (see Admission, Write approval) |
 | `knotlog digest` | write/refresh a deterministic date-scoped digest under the layout's dump folder (`--date YYYY-MM-DD`, `--dry-run`, `--limit`; or `--since YYYY-MM-DD [--until YYYY-MM-DD]` to print a range to stdout) |
@@ -372,6 +372,41 @@ We use pnpm until the workspace migration is finished. ^pm2
 ```
 
 **Limitations.** Content is not hashed, so an evidence note edited after the decision was written is not detected. Only the listed issues are checked; a clean review does not mean the decisions are right. When an event shows only `broken_link`, the root fault may sit on a replaced event that has no row of its own; `related` names it, and `decisions` shows the chain. The limitations of `decisions` apply.
+
+## Context query
+
+`knotlog context --query TEXT [--project NAME] [--machine NAME] [--as-of YYYY-MM-DD]` is the opt-in way to bring a few notes that match what you are about to work on into the context. Without `--query`, `context` and every hook behave exactly as before. It works as a hand-run command (plain text) and with `--json EVENT` (and `--cursor`, `--copilot`, `--antigravity`), where the notes go inside the same hook envelope. It cannot be combined with `--bridge` (that writes to `AGENTS.md`/`CLAUDE.md`; exit 2) or with the `Stop` event (nothing to add to; exit 2). `--project`, `--machine` and `--as-of` without `--query` exit 2. An empty query, or one with nothing left after control characters and spaces are removed, exits 2 and prints nothing. The query is cut to 512 bytes.
+
+**Read only.** The query step writes no vault file, makes no temporary file, never opens `activity.log` and needs no extra state. Query mode leaves one-shot reminders and nudge watermarks untouched. Bad arguments are reported before any of that, so nothing is spent on a rejected run.
+
+**Which notes.** Only notes that are live **right now**, whatever `index.tsv` says; a stale index cannot let anything through. The file list is the one `index` reads (`index_exclude=`, `index_exclude_prefix=`, the compiled folder, templates and the other built-in skips), and then:
+
+- An ordinary note is left out when its front matter says `validity: rejected`, when `expires_at` is not a real date after the as-of date (a malformed, empty or repeated `expires_at` fails closed), when the front matter is opened but never closed, or when it carries a `project:` or `machine:` key that differs from the `--project` or `--machine` given. Notes without those keys fit any scope.
+- A decision event (see [Decisions](#decisions)) is quoted only when `decisions` reports it `current` for that scope and date **and** `review` has nothing to say about it, so `rejected`, `historical`, `expired`, `conflict`, `future`, invalid, broken-source and stale-source events are all left out, as are events of another project or machine. Events are never treated as ordinary notes. If an event record cannot be read, no event is quoted at all.
+- Without `--project`, events of every project are eligible; give `--project` to keep a session to one project. `--as-of` defaults to today and takes the same dates as `decisions`.
+- A Markdown file or folder name holding a control character (a newline, say) makes the query step add nothing and say so on stderr.
+
+**Ranking.** The same lexical BM25 as [`search`](#commands) (`lib/search.awk`, the vault's fold profile, `stem=` and `synonyms=`), run over the index rows of the eligible paths only, so nothing excluded takes part in the scores. Best score first; equal scores go by path in byte order, so the same vault and query always give the same order. A note that is not in the index yet cannot be found: run `knotlog index`. The text scored is the indexed text, which may be older than the file; what is quoted is read from the file. Limit: for a prefix query (the substring fallback of `search`) the document-frequency weights are not computed, so those results rank by term count and boosts alone.
+
+**What is added.** At most five notes, each by its whole vault-relative path, in rank order, under one heading line (`Related notes (context --query):`, translated):
+
+```
+Related notes (context --query):
+- notes/standup.md
+  We use pnpm until the workspace migration is finished. ^pm2
+- decisions/pm-2.md
+  Decision text that is longer than its share of the budget is cut on a character bo...
+```
+
+The excerpt is the start of the note's body (front matter skipped) on one line: control characters become spaces, invalid UTF-8 bytes become `?`, runs of spaces collapse. It is cut on a UTF-8 character boundary, at a word end when one is near, and ends in `...` when cut. A path that does not fit is skipped and the next candidate tried; a path is never shortened.
+
+**The budget is strict.** `ctx_max` (as `doctor` reports it) is the limit on the bytes actually written: for `--json` that means the JSON envelope, the escaping of quotes, backslashes and line feeds, a non-ASCII character if the emitter escapes it, and the final line feed all count. The fixed part is never changed or cut. The room it leaves is spent in two steps: every taken note first reserves its path line and a minimal excerpt (32 bytes), then what is left is shared evenly, a short note handing back what it does not need, so one long first note cannot starve the rest. If the room is too small for a heading plus one note, or nothing matches, the output is the fixed part, byte for byte. The result is measured with the real emitter before printing; if it were still over the limit the section is shrunk, and finally dropped.
+
+**Fail closed.** If the fixed part alone is already over `ctx_max` (in JSON mode its envelope and escaping count), nothing is printed and the exit code is 1; raise `ctx_max` or run without `--query`. (Inside a hook, an error is reported on stderr and the exit code is 0, as for every hook error.)
+
+**Exit codes.** `0` success, including no matches. `1` no vault, or the fixed part is over `ctx_max`. `2` bad argument: an empty query, a flag without its value, an invalid date or `--project`/`--machine` name, or a combination listed above.
+
+**Limitations.** Excerpts show the start of a note, not the matching passage. Ordinary-note scope keys (`project:`, `machine:`) are compared as written, case-sensitively. Names are as ASCII-only as `decisions` requires of `--project` and `--machine`. A query containing a backslash is passed through `awk -v` like `search`'s, so awk may read it as an escape. With a very large vault the live check reads the front matter of every note, and when the vault holds events the `decisions` and `review` logic each read every note once more; a vault without events pays only the front-matter pass.
 
 ## Handoff cards (parallel sessions, two machines)
 

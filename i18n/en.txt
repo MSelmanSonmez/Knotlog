@@ -9,6 +9,7 @@ usage_search=  search    folded lexical + BM25 search over the index (--brief: 1
 usage_init=  init      create .knotlog/ and the AGENTS.md bridge block (--scope core|goals|money|body|mind|full; repeatable)
 usage_install=  install   create <user>'s Knotlog vault and link this checkout into PATH (--no-link for wrappers; --force replaces a foreign command link; --no-git to skip making the vault a git repo; --tone <slug> to set a tone preset; creates vault-local repair-hooks entrypoints)
 usage_uninstall=  uninstall remove the `knotlog` command from PATH; never touches your vault (--dry-run to preview)
+usage_context_query=  context --query TEXT [--project NAME] [--machine NAME] [--as-of DATE]  add up to five live, matching notes to the context, within ctx_max (opt-in, read only; --json EVENT keeps the hook format)
 usage_context=  context   print session memory context for the agent
 help_profile=            config: profile=normal|economical|manual trims hook context (see REFERENCE)
 help_write_approval=            config: write_approval=on queues note / note --thread for review (knotlog pending; see REFERENCE)
@@ -30,6 +31,10 @@ usage_archive=  archive   move a closed heading out of Threads.md into the archi
 usage_compact=  compact   move old "Closed threads" entries of Threads.md into the archive, losslessly (dry run by default; --apply writes; --keep N keeps the newest N, default 20; the last-session file also keeps its newest N session blocks, default 5)
 err_unknown=unknown command:
 err_no_vault=no vault found (.knotlog/ missing); run: knotlog init
+err_ctx_query_opts=--project, --machine and --as-of work only with --query
+err_ctx_query_base=context --query: the context without matching notes is %s bytes but ctx_max is %s; nothing was printed (raise ctx_max, or run without --query)
+ctx_query_head=Related notes (context --query):
+ctx_query_skip=context --query: a file or folder name holds a control character; no notes were added
 err_missing_arg=missing required argument
 err_unknown_flag=unknown flag: %s
 err_note_args=note takes exactly one quoted text argument

@@ -9,6 +9,7 @@ usage_search=  search    búsqueda léxica con plegado y BM25 sobre el índice (
 usage_init=  init      crea .knotlog/ y el bloque puente de AGENTS.md (--scope core|goals|money|body|mind|full; repetible)
 usage_install=  install   crea la bóveda Knotlog de <usuario> y enlaza esta copia en el PATH (--no-link para wrappers; --force reemplaza un enlace de comando ajeno; --no-git para no convertir la bóveda en repositorio git; --tone <slug> para fijar un preset de tono; crea los puntos de entrada repair-hooks de la bóveda)
 usage_uninstall=  uninstall quita el comando `knotlog` del PATH; nunca toca tu bóveda (--dry-run para previsualizar)
+usage_context_query=  context --query TEXTO [--project NOMBRE] [--machine NOMBRE] [--as-of FECHA]  añade al contexto hasta cinco notas vigentes que coincidan, dentro de ctx_max (opcional, solo lectura; --json EVENTO mantiene el formato del hook)
 usage_context=  context   imprime el contexto de memoria de sesión para el agente
 help_profile=            config: profile=normal|economical|manual recorta el contexto de los hooks (ver REFERENCE)
 help_write_approval=            config: write_approval=on deja note / note --thread en espera de revisión (knotlog pending; ver REFERENCE)
@@ -30,6 +31,10 @@ usage_archive=  archive   mueve un encabezado cerrado de Threads.md al archivo (
 usage_compact=  compact   mueve al archivo, sin pérdidas, las entradas antiguas de "Closed threads" de Threads.md (simulación por defecto; --apply escribe; --keep N conserva las N más recientes, por defecto 20; el archivo de última sesión también conserva sus N bloques de sesión más recientes, por defecto 5)
 err_unknown=comando desconocido:
 err_no_vault=no se encontró ninguna bóveda (falta .knotlog/); ejecuta: knotlog init
+err_ctx_query_opts=--project, --machine y --as-of solo funcionan con --query
+err_ctx_query_base=context --query: el contexto sin notas coincidentes ocupa %s bytes pero ctx_max es %s; no se imprimió nada (sube ctx_max o ejecuta sin --query)
+ctx_query_head=Notas relacionadas (context --query):
+ctx_query_skip=context --query: el nombre de un archivo o carpeta contiene un carácter de control; no se añadió ninguna nota
 err_missing_arg=falta un argumento obligatorio
 err_unknown_flag=opción desconocida: %s
 err_note_args=note admite exactamente un argumento de texto entre comillas

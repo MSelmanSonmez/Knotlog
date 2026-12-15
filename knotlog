@@ -517,6 +517,7 @@ usage() {
   _q_msg usage_migrate
   _q_msg usage_uninstall
   _q_msg usage_context
+  _q_msg usage_context_query
   _q_msg help_profile
   _q_msg usage_remember
   _q_msg usage_mcp
@@ -5720,6 +5721,170 @@ EOF
   return 0
 }
 
+_q_ctx_emit() {
+  # Writes the assembled $_q_text the way the flags ask. One place, so that
+  # `context --query` can measure the very bytes it is about to print.
+  if [ -n "$_q_ev" ] && [ "$_q_ag" -eq 1 ]; then
+    printf '%s' "$_q_text" | awk -f "$_q_HOME/lib/jsonemit.awk" -f "$_q_HOME/lib/emit_agctx.awk"
+  elif [ -n "$_q_ev" ] && [ "$_q_copilot" -eq 1 ]; then
+    # Copilot CLI consumes only a top-level additionalContext on sessionStart.
+    printf '%s' "$_q_text" | awk -v JE_EV="$_q_ev" -v JE_KEY=additionalContext -f "$_q_HOME/lib/jsonemit.awk" -f "$_q_HOME/lib/emit_cursorctx.awk"
+  elif [ -n "$_q_ev" ] && [ "$_q_cursor" -eq 1 ]; then
+    printf '%s' "$_q_text" | awk -v JE_EV="$_q_ev" -f "$_q_HOME/lib/jsonemit.awk" -f "$_q_HOME/lib/emit_cursorctx.awk"
+  elif [ -n "$_q_ev" ]; then
+    # Context via stdin, not -v: awk -v processes escape sequences and
+    # would corrupt Windows paths (C:\Users\...). JE_EV is a plain event
+    # name, safe as -v.
+    printf '%s' "$_q_text" | awk -v JE_EV="$_q_ev" -f "$_q_HOME/lib/jsonemit.awk" -f "$_q_HOME/lib/emit_hookctx.awk"
+  else
+    printf '%s' "$_q_text"
+  fi
+}
+
+_q_ctx_query_find() {
+  # `context --query`, step 1: the ranked paths of the notes that may be
+  # quoted, in $_q_qy_cand (one vault-relative path per line, best first;
+  # empty: nothing to add). Reads only, writes nothing: no vault file, no
+  # temporary file, activity.log is never opened. Runs before the context is
+  # built, so a bad argument stops the run before any state is consumed.
+  #
+  # Eligible = live right now, whatever the index says: the file list is the
+  # one `index` itself uses (so every excluded folder and prefix stays out),
+  # then lib/query.awk drops validity: rejected notes, notes whose expires_at
+  # is not a real date after the as-of date, and notes whose project or
+  # machine key is another scope. A decision event (opt-in, see `decisions`)
+  # counts only when lib/decisions.awk says its state is current and `review`
+  # has nothing to say about it (a stale source, say). BM25 is lib/search.awk
+  # itself, run over the index rows of the eligible paths only: a path the
+  # index lists but the live tree no longer allows never gets a score.
+  _q_qy_cand=
+  [ -n "$_q_qy_d" ] || _q_qy_d=$(date +%Y-%m-%d)
+  _q_qf_prof=$(_q_fold_prof "$_q_v")
+  _q_qf_stem=$(_q_stem_prof "$_q_v")
+  _q_qf_synf=
+  if [ "$(_q_syn_prof "$_q_v")" = tr-en ] && [ -f "$_q_HOME/synonyms/tr-en.txt" ]; then
+    _q_qf_synf="$_q_HOME/synonyms/tr-en.txt"
+  fi
+  # Same fold as `search`: the profile's sed, then plain ASCII lower case.
+  # shellcheck disable=SC2018,SC2019
+  _q_qf_terms=$(printf '%s\n' "$_q_qy" | sed -f "$_q_HOME/fold/$_q_qf_prof.sed" | tr 'A-Z' 'a-z')
+  _q_qf_tab=$(printf '\t')
+  _q_qf_rc=0
+  _q_qy_cand=$(
+    set +e
+    cd "$_q_v" || exit 1
+    # A newline in a name would split one listed path in two; fail closed.
+    _q_qf_bad=$(LC_ALL=C find . \( -name .git -o -name .knotlog -o -name .quipu -o -name node_modules \) -prune -o \( -type d -o \( -type f -name '*.md' \) \) -name '*[[:cntrl:]]*' -print) || exit 1
+    [ -z "$_q_qf_bad" ] || exit 9
+    _q_qf_files=$(_q_mdlist) || exit 1
+    _q_qf_scan=$(printf '%s\n' "$_q_qf_files" | KL_Q_ASOF=$_q_qy_d KL_Q_PROJECT=$_q_qy_p KL_Q_MACHINE=$_q_qy_m LC_ALL=C awk -v mode=scan -f "$_q_HOME/lib/query.awk") || exit $?
+    _q_qf_s=
+    _q_qf_r=
+    case "$_q_qf_scan" in
+      *"E$_q_qf_tab"*)
+        if _q_qf_s=$(printf '%s\n' "$_q_qf_files" | KL_DEC_ASOF=$_q_qy_d KL_DEC_PROJECT=$_q_qy_p KL_DEC_MACHINE=$_q_qy_m KL_DEC_REVIEW=0 LC_ALL=C awk -f "$_q_HOME/lib/decisions.awk") &&
+          _q_qf_r=$(printf '%s\n' "$_q_qf_files" | KL_DEC_ASOF=$_q_qy_d KL_DEC_PROJECT=$_q_qy_p KL_DEC_MACHINE=$_q_qy_m KL_DEC_REVIEW=1 LC_ALL=C awk -f "$_q_HOME/lib/decisions.awk"); then
+          :
+        else
+          # An event record that cannot be read: no event is quoted at all.
+          _q_qf_s=
+          _q_qf_r=
+        fi
+        ;;
+    esac
+    _q_qf_elig=$(
+      {
+        printf '%s\n' "$_q_qf_scan"
+        [ -z "$_q_qf_s" ] || printf '%s\n' "$_q_qf_s" | sed "s/^/S$_q_qf_tab/"
+        [ -z "$_q_qf_r" ] || printf '%s\n' "$_q_qf_r" | sed "s/^/R$_q_qf_tab/"
+      } | LC_ALL=C awk -v mode=elig -f "$_q_HOME/lib/query.awk"
+    ) || exit 1
+    [ -f "$_q_SD/index.tsv" ] || exit 8
+    [ -n "$_q_qf_elig" ] || exit 0
+    _q_qf_bf="$_q_SD/blocks.tsv"
+    _q_qf_blk=0
+    if [ -s "$_q_qf_bf" ]; then _q_qf_blk=1; else _q_qf_bf=/dev/null; fi
+    # lib/query.awk goes first so its row filter sees each record before
+    # lib/search.awk does; standard input (the operand -) carries the eligible
+    # paths and, for the scoring pass, the df summary the counting pass wrote
+    # to standard output. idxfile=/dev/null: the substring fallback's second
+    # read of index.tsv would count rows that are not eligible.
+    _q_qf_df=$(printf '%s\n' "$_q_qf_elig" | awk -v mode=bm25count -v terms="$_q_qf_terms" \
+      -v showall=0 -v idxfile=/dev/null -v dfout=/dev/stdout \
+      -v blocksfile="$_q_qf_bf" -v stem_mode="$_q_qf_stem" -v syn_file="$_q_qf_synf" \
+      -f "$_q_HOME/lib/query.awk" -f "$_q_HOME/lib/stem.awk" -f "$_q_HOME/lib/search.awk" \
+      - "$_q_SD/index.tsv" "$_q_qf_bf") || exit 1
+    [ -n "$_q_qf_df" ] || exit 0
+    _q_qf_rows=$({ printf '%s\n' "$_q_qf_elig"; printf '%s\n' "$_q_qf_df"; } | awk -v mode=bm25score -v terms="$_q_qf_terms" \
+      -v brief=0 -v snip=120 -v showall=0 \
+      -v blocksfile="$_q_qf_bf" -v blocks="$_q_qf_blk" -v stem_mode="$_q_qf_stem" -v syn_file="$_q_qf_synf" \
+      -f "$_q_HOME/lib/query.awk" -f "$_q_HOME/lib/stem.awk" -f "$_q_HOME/lib/search.awk" \
+      - "$_q_SD/index.tsv" "$_q_qf_bf") || exit 1
+    # Best score first; equal scores by path, byte order, so the order is stable.
+    printf '%s\n' "$_q_qf_rows" | LC_ALL=C sort -t "$_q_qf_tab" -k1,1nr -k2,2 | LC_ALL=C awk -v mode=top -f "$_q_HOME/lib/query.awk"
+  ) || _q_qf_rc=$?
+  case "$_q_qf_rc" in
+    0) ;;
+    3) _q_die err_import_date 2 "$_q_qy_d" ;;
+    4) _q_die err_decision_name 2 --project ;;
+    5) _q_die err_decision_name 2 --machine ;;
+    8) _q_qy_cand=; _q_warn err_no_index ;;
+    9) _q_qy_cand=; _q_warn ctx_query_skip ;;
+    *) _q_qy_cand= ;;
+  esac
+}
+
+_q_ctx_query_apply() {
+  # `context --query`, last step: prints the context with the matching notes
+  # added, and never more than ctx_max bytes. The limit counts the bytes
+  # actually written: JSON escaping, the envelope and the final line feed
+  # included. The text without notes is the fixed part and is never changed;
+  # when it alone is over the limit nothing is printed (exit 1) rather than a
+  # context that breaks the limit. When no section fits, or none matched, the
+  # output is that text, byte for byte.
+  _q_qa_base=$_q_text
+  _q_ctx_max "$_q_v"
+  _q_qa_cap=$_q_cm
+  # The sentinel x keeps the trailing line feeds that $( ) would strip.
+  _q_qa_best=$(_q_ctx_emit; printf x)
+  _q_qa_len=$(printf '%s' "${_q_qa_best%x}" | LC_ALL=C wc -c | tr -d ' ')
+  if [ "$_q_qa_len" -gt "$_q_qa_cap" ]; then
+    _q_die err_ctx_query_base 1 "$_q_qa_len" "$_q_qa_cap"
+  fi
+  _q_qa_room=$((_q_qa_cap - _q_qa_len))
+  if [ -n "$_q_qy_cand" ] && [ "$_q_qa_room" -gt 0 ]; then
+    _q_qa_esc=0
+    _q_qa_hb=1
+    if [ -n "$_q_ev" ]; then
+      # JSON: ask the emitter what a byte above 127 costs (itself, or a
+      # unicode escape). 3 per byte is an upper bound for every character length.
+      _q_qa_esc=1
+      _q_text=$_q_qa_base$(LC_ALL=C awk 'BEGIN { printf "%c%c", 195, 169 }')
+      _q_qa_try=$(_q_ctx_emit; printf x)
+      _q_qa_n=$(printf '%s' "${_q_qa_try%x}" | LC_ALL=C wc -c | tr -d ' ')
+      [ $((_q_qa_n - _q_qa_len)) -le 2 ] || _q_qa_hb=3
+    fi
+    _q_qa_head=$(_q_msg ctx_query_head)
+    _q_qa_tries=0
+    while [ "$_q_qa_tries" -lt 4 ] && [ "$_q_qa_room" -gt 0 ]; do
+      _q_qa_tries=$((_q_qa_tries + 1))
+      _q_qa_sec=$(printf '%s\n' "$_q_qy_cand" | KL_Q_HEAD=$_q_qa_head KL_Q_ROOT=$_q_v LC_ALL=C awk -v mode=pack -v room="$_q_qa_room" -v esc="$_q_qa_esc" -v hb="$_q_qa_hb" -v maxn=5 -f "$_q_HOME/lib/query.awk" 2>/dev/null || :; printf x)
+      _q_qa_sec=${_q_qa_sec%x}
+      [ -n "$_q_qa_sec" ] || break
+      _q_text=$_q_qa_base$_q_qa_sec
+      _q_qa_try=$(_q_ctx_emit; printf x)
+      _q_qa_n=$(printf '%s' "${_q_qa_try%x}" | LC_ALL=C wc -c | tr -d ' ')
+      if [ "$_q_qa_n" -le "$_q_qa_cap" ]; then
+        _q_qa_best=$_q_qa_try
+        break
+      fi
+      # Measured over the limit (the estimate was short): ask for less, again.
+      _q_qa_room=$((_q_qa_room - (_q_qa_n - _q_qa_cap) - _q_qa_room / 8 - 1))
+    done
+  fi
+  printf '%s' "${_q_qa_best%x}"
+}
+
 _q_cmd_context() {
   _q_ev=
   _q_limit=10
@@ -5727,6 +5892,12 @@ _q_cmd_context() {
   _q_cursor=0
   _q_copilot=0
   _q_ag=0
+  _q_qy_on=0
+  _q_qy=
+  _q_qy_p=
+  _q_qy_m=
+  _q_qy_d=
+  _q_qy_cand=
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -5736,6 +5907,16 @@ _q_cmd_context() {
       --cursor) _q_cursor=1; shift ;;
       --copilot) _q_copilot=1; shift ;;
       --antigravity) _q_ag=1; shift ;;
+      --query) [ "$#" -ge 2 ] || _q_die err_missing_arg 2; _q_qy_on=1; _q_qy=$2; shift 2 ;;
+      --project | --machine | --as-of)
+        if [ "$#" -lt 2 ] || [ -z "$2" ]; then _q_die err_missing_arg 2; fi
+        case $1 in
+          --project) _q_qy_p=$2 ;;
+          --machine) _q_qy_m=$2 ;;
+          *) _q_qy_d=$2 ;;
+        esac
+        shift 2
+        ;;
       -*) _q_die err_unknown_flag 2 "$1" ;;
       *) _q_die err_missing_arg 2 ;;
     esac
@@ -5744,10 +5925,25 @@ _q_cmd_context() {
   if [ "$_q_bridge" -eq 1 ] && [ -n "$_q_ev" ]; then
     _q_die err_conflict 2
   fi
+  # --query is opt-in and read only: it never writes the bridge files, and the
+  # Stop event has no context to add to. The scope flags mean nothing without it.
+  if [ "$_q_qy_on" -eq 1 ] && { [ "$_q_bridge" -eq 1 ] || [ "$_q_ev" = Stop ]; }; then
+    _q_die err_conflict 2
+  fi
+  if [ "$_q_qy_on" -eq 0 ] && [ -n "$_q_qy_p$_q_qy_m$_q_qy_d" ]; then
+    _q_die err_ctx_query_opts 2
+  fi
 
   _q_v=$(_q_vault)
   if [ -z "$_q_v" ]; then
     _q_die err_no_vault
+  fi
+
+  # The typed query as one clean line (valid UTF-8, no control byte, 512 bytes
+  # at most); nothing left of it is an empty query.
+  if [ "$_q_qy_on" -eq 1 ]; then
+    _q_qy=$(printf '%s\n' "$_q_qy" | LC_ALL=C awk -v mode=squeeze -f "$_q_HOME/lib/query.awk")
+    [ -n "$_q_qy" ] || _q_die err_empty_query 2
   fi
 
   # Antigravity: only SessionStart and Stop do work; any other event gets the
@@ -5815,6 +6011,12 @@ _q_cmd_context() {
     exit 0
   fi
 
+  # Opt-in --query: pick the notes now, before the context below consumes any
+  # one-shot state, so a bad scope argument stops the run with nothing spent.
+  if [ "$_q_qy_on" -eq 1 ]; then
+    _q_ctx_query_find
+  fi
+
   case "$_q_ev" in
     UserPromptSubmit|BeforeAgent) _q_now_only=1 ;;
     *) _q_now_only= ;;
@@ -5835,7 +6037,7 @@ _q_cmd_context() {
 
   # Nudge (C-19/C-20): only --json UserPromptSubmit or BeforeAgent (Gemini), once more than
   # QUIPU_NUDGE_AFTER lines accumulate past the watermarks.
-  if [ "$_q_synth" -eq 0 ] && [ -n "$_q_ev" ] && { [ "$_q_ev" = UserPromptSubmit ] || [ "$_q_ev" = BeforeAgent ]; } && [ -s "$_q_log" ]; then
+  if [ "$_q_qy_on" -eq 0 ] && [ "$_q_synth" -eq 0 ] && [ -n "$_q_ev" ] && { [ "$_q_ev" = UserPromptSubmit ] || [ "$_q_ev" = BeforeAgent ]; } && [ -s "$_q_log" ]; then
     _q_nudge_after=${QUIPU_NUDGE_AFTER:-50}
     _q_total=$(wc -l < "$_q_log" | tr -d ' ')
     _q_last=0
@@ -5865,7 +6067,7 @@ _q_cmd_context() {
   fi
 
   # Checkpoint reminder on UserPromptSubmit (and BeforeAgent, Gemini)
-  if [ "$_q_synth" -eq 0 ] && [ -n "$_q_ev" ] && { [ "$_q_ev" = UserPromptSubmit ] || [ "$_q_ev" = BeforeAgent ]; }; then
+  if [ "$_q_qy_on" -eq 0 ] && [ "$_q_synth" -eq 0 ] && [ -n "$_q_ev" ] && { [ "$_q_ev" = UserPromptSubmit ] || [ "$_q_ev" = BeforeAgent ]; }; then
     _q_now_epoch=$(date +%s)
     _q_cp_nudged=0
     if [ -f "$_q_v/$_q_SD/checkpoint_nudged" ]; then
@@ -5892,7 +6094,7 @@ _q_cmd_context() {
     # (and for the SessionStart after a compaction); shown once, then deleted.
     if [ -f "$_q_v/$_q_SD/needs_review" ]; then
       _q_rvask=$(cat "$_q_v/$_q_SD/needs_review")
-      rm -f "$_q_v/$_q_SD/needs_review"
+      [ "$_q_qy_on" -eq 1 ] || rm -f "$_q_v/$_q_SD/needs_review"
       _q_text="${_q_rvask}
 ${_q_text}"
     fi
@@ -5900,7 +6102,7 @@ ${_q_text}"
     # context; the flag file is deleted here (single shot).
     if [ -f "$_q_v/$_q_SD/needs_reflection" ]; then
       _q_miss=$(cat "$_q_v/$_q_SD/needs_reflection")
-      rm -f "$_q_v/$_q_SD/needs_reflection"
+      [ "$_q_qy_on" -eq 1 ] || rm -f "$_q_v/$_q_SD/needs_reflection"
       _q_miss_day=${_q_miss%% *}
       _q_miss_n=${_q_miss#* }
       # ctx_reflect_missed carries two %s (day, count); resolved by printf.
@@ -5960,20 +6162,10 @@ ${_q_text}"
     exit 0
   fi
 
-  if [ -n "$_q_ev" ] && [ "$_q_ag" -eq 1 ]; then
-    printf '%s' "$_q_text" | awk -f "$_q_HOME/lib/jsonemit.awk" -f "$_q_HOME/lib/emit_agctx.awk"
-  elif [ -n "$_q_ev" ] && [ "$_q_copilot" -eq 1 ]; then
-    # Copilot CLI consumes only a top-level additionalContext on sessionStart.
-    printf '%s' "$_q_text" | awk -v JE_EV="$_q_ev" -v JE_KEY=additionalContext -f "$_q_HOME/lib/jsonemit.awk" -f "$_q_HOME/lib/emit_cursorctx.awk"
-  elif [ -n "$_q_ev" ] && [ "$_q_cursor" -eq 1 ]; then
-    printf '%s' "$_q_text" | awk -v JE_EV="$_q_ev" -f "$_q_HOME/lib/jsonemit.awk" -f "$_q_HOME/lib/emit_cursorctx.awk"
-  elif [ -n "$_q_ev" ]; then
-    # Context via stdin, not -v: awk -v processes escape sequences and
-    # would corrupt Windows paths (C:\Users\...). JE_EV is a plain event
-    # name, safe as -v.
-    printf '%s' "$_q_text" | awk -v JE_EV="$_q_ev" -f "$_q_HOME/lib/jsonemit.awk" -f "$_q_HOME/lib/emit_hookctx.awk"
+  if [ "$_q_qy_on" -eq 1 ]; then
+    _q_ctx_query_apply
   else
-    printf '%s' "$_q_text"
+    _q_ctx_emit
   fi
 }
 
