@@ -13805,6 +13805,99 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"k
 QUIPU_LANG=en QUIPU_VAULT="$TMP/b1plain" sh "$ROOT/knotlog" mcp < "$TMP/b1mcp.req" > "$TMP/b1mcp.out" 2>/dev/null
 t; assert_eq "T-1152: MCP knotlog_note on an overflowing vault is not an error and writes the line" 'yes yes' \
   "$(grep -qF '"isError":false' "$TMP/b1mcp.out" && printf yes || printf no) $(grep -rqF 'b1 mcp' "$TMP/b1plain" && printf yes || printf no)"
+
+# ---- note --thread / doctor budget with a root block (T-1153..T-1159) -------
+# When the root `Açık Konular.md` holds a threads block, context reads only the
+# block's lines: text and a pin outside the block are not charged, and doctor
+# and note --thread must measure exactly that (same bytes, same budget).
+ak_mk() { # name block-bytes config [pin-in-block-pad] [outside-pad] [pin-outside-pad]
+  mkvault "$1"; printf '%s\n' "$3" > "$TMP/$1/.knotlog/config"
+  _ak_b="$TMP/$1.blk"
+  if [ -n "${4:-}" ]; then
+    printf '%s\n' '<!-- knotlog:pin:start -->' '### Pinned' "- $(b1_x "$4")" '<!-- knotlog:pin:end -->' > "$_ak_b"
+  else
+    : > "$_ak_b"
+  fi
+  printf '%s\n' '### Active threads' '- a' '### Closed threads' >> "$_ak_b"
+  _ak_n=$(($2 - $(wc -c < "$_ak_b") - 3))
+  printf '%s\n' "- $(b1_x "$_ak_n")" >> "$_ak_b"
+  {
+    printf '%s\n' '# Open threads'
+    if [ -n "${6:-}" ]; then
+      printf '%s\n' '<!-- knotlog:pin:start -->' '### Outside pin' "- $(b1_x "$6")" '<!-- knotlog:pin:end -->'
+    fi
+    printf '%s\n' '<!-- knotlog:threads:start -->'
+    cat "$_ak_b"
+    printf '%s\n' '<!-- knotlog:threads:end -->'
+    if [ -n "${5:-}" ]; then
+      printf '%s\n' '### Outside heading' "- $(b1_x "$5")"
+    fi
+  } > "$TMP/$1/Açık Konular.md"
+}
+ak_note() { # name [env...] -- note --thread against the root block file
+  _ak_v=$1; shift
+  env QUIPU_LANG=en QUIPU_VAULT="$TMP/$_ak_v" "$@" sh "$ROOT/knotlog" note --thread "b1 note" \
+    </dev/null >"$TMP/$_ak_v.out" 2>"$TMP/$_ak_v.err"
+}
+AK_F='Açık Konular.md'
+
+ak_mk akprobe 3000 ctx_max=600
+AK_BUD=$(b1_bud akprobe)
+t; assert_eq "T-1153: the block probe yields a doctor budget above the fixture sizes" 'yes' \
+  "$([ -n "$AK_BUD" ] && [ "$AK_BUD" -gt 300 ] && printf yes || printf no)"
+: "${AK_BUD:=0}"
+t; assert_eq "T-1153: doctor charges the block lines only, not the whole probe file" 'yes' \
+  "$(QUIPU_LANG=en QUIPU_VAULT="$TMP/akprobe" sh "$ROOT/knotlog" doctor </dev/null 2>&1 | grep -qF "$(memfmt en doc_threads_overflow "$AK_F" 3000 "$AK_BUD" $(((3000 - AK_BUD) * 100 / 3000)))" && printf yes || printf no)"
+
+# T-1154: positive -- a small block with a large text outside it fits; the
+# whole file is far over the budget, so only block-only counting accepts it.
+ak_mk akfit $((AK_BUD - 200)) ctx_max=600 "" 5000
+ak_note akfit; R1154=$?
+t; assert_eq "T-1154: block fits, outside text is huge: note --thread exits 0 and the file grows by the line" "0 yes" \
+  "$R1154 $([ "$(wc -c < "$TMP/akfit/$AK_F" | tr -d ' ')" -gt 5000 ] && grep -qF 'b1 note' "$TMP/akfit/$AK_F" && [ ! -s "$TMP/akfit.err" ] && printf yes || printf no)"
+t; assert_eq "T-1154: doctor prints no overflow row for that file either" 'no' \
+  "$(QUIPU_LANG=en QUIPU_VAULT="$TMP/akfit" sh "$ROOT/knotlog" doctor </dev/null 2>&1 | grep -qF "$(mi18n en doc_threads_overflow | awk -F'%[sd]' '{print $3}')" && printf yes || printf no)"
+
+# T-1155: negative -- the block itself is over; a tiny outside text does not
+# help, and the refusal reports block bytes (candidate block, line included).
+ak_mk akover $((AK_BUD - 5)) ctx_max=600 "" 10
+C1155=$(b1_ck "$TMP/akover/$AK_F")
+ak_note akover; R1155=$?
+t; assert_eq "T-1155: block past the budget: exit 3, file byte-identical, exact block-only message" '3 yes yes' \
+  "$R1155 $([ "$(b1_ck "$TMP/akover/$AK_F")" = "$C1155" ] && printf yes || printf no) $([ "$(cat "$TMP/akover.err")" = "$(memfmt en err_budget_full "$AK_F" $((AK_BUD - 5 + B1_L)) "$AK_BUD" $((B1_L - 5)))" ] && [ ! -s "$TMP/akover.out" ] && printf yes || printf no)"
+
+# T-1156: the exact boundary, with outside text present.
+ak_mk akeq $((AK_BUD - B1_L)) ctx_max=600 "" 3000
+ak_note akeq; R1156A=$?
+ak_mk akeq1 $((AK_BUD - B1_L + 1)) ctx_max=600 "" 3000
+C1156=$(b1_ck "$TMP/akeq1/$AK_F")
+ak_note akeq1; R1156B=$?
+t; assert_eq "T-1156: landing exactly on the budget is accepted, one byte over is refused untouched" '0 3 yes' \
+  "$R1156A $R1156B $([ "$(b1_ck "$TMP/akeq1/$AK_F")" = "$C1156" ] && printf yes || printf no)"
+
+# T-1157: doctor warns on a block that overflows even with a small outside text,
+# with the block-only size, and stays silent when only the outside text is big.
+ak_mk akdoc $((AK_BUD + 400)) ctx_max=600 "" 10
+t; assert_eq "T-1157: doctor reports the block's own size and the real budget" 'yes' \
+  "$(QUIPU_LANG=en QUIPU_VAULT="$TMP/akdoc" sh "$ROOT/knotlog" doctor </dev/null 2>&1 | grep -qF "$(memfmt en doc_threads_overflow "$AK_F" $((AK_BUD + 400)) "$AK_BUD" $((400 * 100 / (AK_BUD + 400))))" && printf yes || printf no)"
+
+# T-1158: a pin inside the block is charged once; a pin outside the block is
+# not part of the context at all and charges nothing.
+ak_mk akpinprobe 3000 ctx_max=800 400
+AK_PBUD=$(b1_bud akpinprobe); : "${AK_PBUD:=0}"
+ak_mk akpin 600 ctx_max=800 400
+ak_note akpin; R1158A=$?
+t; assert_eq "T-1158: pin in block: block exceeds the budget but its croppable part fits: accepted" 'yes 0' \
+  "$([ "$AK_PBUD" -gt 200 ] && [ 600 -gt "$AK_PBUD" ] && printf yes || printf no) $R1158A"
+ak_mk akpout 300 ctx_max=800 "" 10 600
+ak_note akpout; R1158B=$?
+t; assert_eq "T-1158: a pin outside the block charges neither budget nor size: accepted" '0' "$R1158B"
+
+# T-1159: without a block nothing changed -- a marked Threads.md is still
+# measured whole (the old formula), refused when over.
+b1_mk akold $((B1_BUD - 5)) ctx_max=600
+b1_note akold; R1159=$?
+t; assert_eq "T-1159: block-less threads file keeps whole-file counting (T-1142 unchanged)" '3' "$R1159"
 # ---- search query normalization (T-1300..T-1313) ----
 # Query terms get the same word-boundary treatment as the document side:
 # leading ( ' " and trailing . , ; : ! ? ) ' " are dropped, inner punctuation

@@ -7017,7 +7017,16 @@ _q_thr_fit() {
   if [ -n "$_q_pin" ]; then
     _q_pin_size=$(printf '%s\n' "$_q_pin" | LC_ALL=C wc -c | tr -d ' ')
   fi
-  _q_thr_size=$(wc -c < "$2" | tr -d ' ')
+  # When the context reads only the root block ($_q_thr_nb=1, set by
+  # _q_ctx_text from the real file), size what it would read of FILE: the
+  # block's lines framed as _q_thr_emit frames them. Text outside the block
+  # (headings, notes) never counts, in the real file or in a candidate copy.
+  # Without a block the whole file is measured, as before.
+  if [ "${_q_thr_nb:-0}" -eq 1 ]; then
+    _q_thr_size=$(printf '%s\n' "$(_q_thr_blk_lines "$2")" | wc -c | tr -d ' ')
+  else
+    _q_thr_size=$(wc -c < "$2" | tr -d ' ')
+  fi
   _q_thr_crop=$((_q_thr_size - _q_pin_size))
   _q_thr_bud=$_q_budget
   if [ "$_q_thr_bud" -lt 0 ]; then
