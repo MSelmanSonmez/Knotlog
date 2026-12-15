@@ -2940,9 +2940,9 @@ _q_cmd_capture() {
     _q_norm_path
     _q_append_line
   else
-    # capture.awk may emit zero or many rows. Parameter expansion only: a
-    # heredoc would re-expand $ and backticks inside the path (corruption).
-    printf '%s\n' "$_q_out" | while IFS= read -r _q_ln; do
+    # capture.awk may emit zero or many rows. Expand the stored value once
+    # in the heredoc; shell syntax inside the value is not evaluated.
+    while IFS= read -r _q_ln; do
       _q_ev=${_q_ln%%"$_q_tab"*}
       _q_rest=${_q_ln#*"$_q_tab"}
       _q_tool=${_q_rest%%"$_q_tab"*}
@@ -2952,7 +2952,9 @@ _q_cmd_capture() {
       fi
       _q_norm_path
       _q_append_line
-    done
+    done <<EOF
+$_q_out
+EOF
   fi
 }
 
