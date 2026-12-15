@@ -2909,14 +2909,16 @@ t; assert_eq "reflect: bridge protocol paragraph, no raw keys" 'yes' \
      && ! grep -qE 'reflect_head_|ctx_reflect_' "$TMP/vr107/AGENTS.md" && printf yes || printf no)"
 # T-108: static honesty gates (S-5 is not repeated). python3 appears nowhere in
 # quipu; the "stat " line count stays PINNED so that any new stat usage has to
-# be reviewed deliberately rather than sneaking in. Current value 10, broken
+# be reviewed deliberately rather than sneaking in. Current value 14, broken
 # down so a future edit updates it knowingly instead of blindly:
 #   1  mtime() two-tier wrapper (GNU -c, then BSD -f)
 #   2  _q_stat_batch comment lines describing that same two-tier fallback
 #   2  _q_stat_batch real calls (FAZ 11 F-5: xargs -0 batch mtime)
 #   5  doctor dialect probe (2 probes + 3 _q_line result rows)
+#   2  checkpoint batch comment lines
+#   2  checkpoint batch calls (GNU and BSD)
 # FAZ 8 added no stat usage; FAZ 11 added the batch pair (6 -> 10).
-t; assert_eq "reflect: no python3, stat count pinned" '10 0' \
+t; assert_eq "reflect: no python3, stat count pinned" '14 0' \
   "$(grep -c 'stat ' "$ROOT/knotlog") $(grep -c 'python3' "$ROOT/knotlog")"
 
 # ---- FAZ 9: identity + personalized seed + runbook gates (T-110..T-120) ----

@@ -27,6 +27,11 @@ jobs:
           esac
       - name: Run tests
         run: sh tests/run.sh
+      - name: Synthetic regression probes
+        run: |
+          temp_root=$(cd "$RUNNER_TEMP" && pwd -P)
+          sh tests/bench/fable-regressions.sh "$temp_root/fable-$RANDOM-$$"
+          sh tests/bench/luna-open-risks.sh "$temp_root/luna-$RANDOM-$$"
       - name: MCP tests under mawk
         if: runner.os == 'Linux'
         # The runner's awk is gawk, which hides the mawk bug the T-1700 block measures

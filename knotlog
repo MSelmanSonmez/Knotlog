@@ -118,6 +118,13 @@ _q_sd_of() {
 }
 
 _q_lang() {
+  # Context resolves its language once after finding the vault. Other
+  # commands may change config or QUIPU_LANG while running, so do not cache
+  # their lookups.
+  if [ -n "${_q_ctx_lang:-}" ]; then
+    printf '%s\n' "$_q_ctx_lang"
+    return 0
+  fi
   # Language chain: QUIPU_LANG -> vault .quipu/config lang= ->
   # LC_ALL/LANG prefix (before first dot/underscore) -> en.
   #
@@ -2731,6 +2738,61 @@ _q_norm_path() {
   _q_p=$(printf '%s\n' "$_q_p" | tr -d "$_q_tab$(printf '\r\n')")
 }
 
+# A position identifies a complete prefix of one log generation. The inode
+# follows a rename; the prefix checksum rejects replaced or truncated files.
+# A missing/invalid position is never allowed to authorize rotation.
+_q_log_inode() {
+  # shellcheck disable=SC2012 # POSIX ls -i exposes the inode; only its first field is read
+  LC_ALL=C ls -di "$1" 2>/dev/null | awk '{print $1; exit}'
+}
+
+_q_log_prefix() {
+  LC_ALL=C awk -v n="$2" 'NR <= n { print; if (NR == n) exit }' "$1" | cksum
+}
+
+# Locate the saved position in either generation. Old remembered files contain
+# only a row. For those, use the FIRST match so duplicates may be replayed but
+# a later identical event cannot be silently skipped.
+_q_log_locate() {
+  _q_pos_file=
+  _q_pos_line=
+  [ -s "$2" ] || return 0
+  if [ -e "$3" ]; then
+    [ -f "$3" ] && [ ! -L "$3" ] || return 0
+    IFS=' ' read -r _q_pl_ver _q_pl_ino _q_pl_n _q_pl_crc _q_pl_bytes _q_pl_extra < "$3" || return 0
+    [ "$_q_pl_ver" = v1 ] && [ -z "$_q_pl_extra" ] || return 0
+    case "$_q_pl_ino:$_q_pl_n:$_q_pl_crc:$_q_pl_bytes" in
+      *[!0-9:]*|:*|*::*|*:) return 0 ;;
+    esac
+    [ "$_q_pl_n" != 0 ] || return 0
+    for _q_pl_f in "$1.1" "$1"; do
+      [ -f "$_q_pl_f" ] && [ ! -L "$_q_pl_f" ] || continue
+      [ "$(_q_log_inode "$_q_pl_f")" = "$_q_pl_ino" ] || continue
+      _q_pl_row=$(LC_ALL=C awk -v n="$_q_pl_n" 'NR == n { print; exit }' "$_q_pl_f")
+      [ -n "$_q_pl_row" ] && [ "$_q_pl_row" = "$(cat "$2")" ] || continue
+      [ "$(_q_log_prefix "$_q_pl_f" "$_q_pl_n")" = "$_q_pl_crc $_q_pl_bytes" ] || continue
+      _q_pos_file=$_q_pl_f
+      _q_pos_line=$_q_pl_n
+      return 0
+    done
+  elif [ ! -L "$3" ]; then
+    _q_pl_cur=$1
+    _q_pl_wm=$2
+    set --
+    [ ! -f "$_q_pl_cur.1" ] || set -- "$@" "$_q_pl_cur.1"
+    [ ! -f "$_q_pl_cur" ] || set -- "$@" "$_q_pl_cur"
+    [ "$#" -gt 0 ] || return 0
+    _q_pl_match=$(Q_LOG_CUR=$_q_pl_cur awk '
+      FILENAME == ARGV[1] { wm = $0; next }
+      $0 == wm { print (FILENAME == ENVIRON["Q_LOG_CUR"] ? "current" : "previous"), FNR; exit }
+    ' "$_q_pl_wm" "$@")
+    case "$_q_pl_match" in
+      current\ *) _q_pos_file=$_q_pl_cur; _q_pos_line=${_q_pl_match#* } ;;
+      previous\ *) _q_pos_file=$_q_pl_cur.1; _q_pos_line=${_q_pl_match#* } ;;
+    esac
+  fi
+}
+
 # Rotate activity.log once: mv to .1 when over limit (one rotator at a time).
 # Caller sets $_q_v first; this sets $_q_log.
 _q_rotate_log() {
@@ -2747,14 +2809,8 @@ _q_rotate_log() {
   _q_rl_ok=1
   if [ -s "$_q_log.1" ]; then
     _q_rl_ok=0
-    if [ -s "$_q_v/$_q_SD/remembered" ]; then
-      _q_rl_ok=$(awk '
-        FILENAME == ARGV[1] { wm = $0; next }
-        FILENAME == ARGV[2] { last = $0; next }
-        FILENAME == ARGV[3] && $0 == wm { found = 1 }
-        END { print (found || (wm != "" && wm == last)) ? 1 : 0 }
-      ' "$_q_v/$_q_SD/remembered" "$_q_log.1" "$_q_log") || _q_rl_ok=0
-    fi
+    _q_log_locate "$_q_log" "$_q_v/$_q_SD/remembered" "$_q_v/$_q_SD/remembered.position"
+    if [ "$_q_pos_file" = "$_q_log" ]; then _q_rl_ok=1; fi
   fi
   if [ "$_q_size" -gt "${QUIPU_LOG_MAX:-262144}" ] && [ "$_q_rl_ok" -eq 1 ]; then
     mv -f "$_q_log" "$_q_log.1" || { _q_remember_lock_release "$_q_rl_lock"; return 1; }
@@ -3649,6 +3705,7 @@ _q_init_baseline() {
       printf '%s/index.version\n' "$_q_SD"
       printf '%s/needs_reflection\n' "$_q_SD"
       printf '%s/remembered\n' "$_q_SD"
+      printf '%s/remembered.position\n' "$_q_SD"
       printf '%s/nudged\n' "$_q_SD"
       printf '%s/checkpoint_nudged\n' "$_q_SD"
       printf '%s/reviewed\n' "$_q_SD"
@@ -5995,14 +6052,24 @@ _q_checkpoint_due() {
 
   if (cd "$_q_cd_v" && git rev-parse --verify --quiet HEAD >/dev/null 2>&1); then
     _q_cd_ch=$(git -C "$_q_cd_v" -c core.quotepath=false diff --relative --name-only HEAD 2>/dev/null || true)
-    while IFS= read -r _q_cd_y || [ -n "$_q_cd_y" ]; do
-      [ -n "$_q_cd_y" ] || continue
-      [ -f "$_q_cd_v/$_q_cd_y" ] || continue
-      _q_cd_m=$(mtime "$_q_cd_v/$_q_cd_y")
-      [ "$_q_cd_m" -gt "$_q_is_at" ] && _q_is_at=$_q_cd_m
-    done <<EOF
-$_q_cd_ch
-EOF
+    # Only existing regular files contributed an mtime before. Batch their
+    # timestamps and ignore files that disappear during the stat call.
+    if stat -c '%Y' "$_q_cd_v" >/dev/null 2>&1; then
+      _q_cd_stat=gnu
+    else
+      _q_cd_stat=bsd
+    fi
+    _q_cd_max=$(printf '%s\n' "$_q_cd_ch" | while IFS= read -r _q_cd_y || [ -n "$_q_cd_y" ]; do
+      [ -n "$_q_cd_y" ] && [ -f "$_q_cd_v/$_q_cd_y" ] || continue
+      printf '%s\000' "$_q_cd_v/$_q_cd_y"
+    done | {
+      if [ "$_q_cd_stat" = gnu ]; then
+        xargs -0 -n 200 stat -c '%Y' 2>/dev/null || :
+      else
+        xargs -0 -n 200 stat -f '%m' 2>/dev/null || :
+      fi
+    } | awk '/^[0-9]+$/ && $1 > max { max = $1 } END { print max + 0 }')
+    [ "$_q_cd_max" -le "$_q_is_at" ] || _q_is_at=$_q_cd_max
   fi
 
   case "$_q_is_at" in
@@ -6175,7 +6242,7 @@ _q_ctx_query_apply() {
     _q_qa_tries=0
     while [ "$_q_qa_tries" -lt 4 ] && [ "$_q_qa_room" -gt 0 ]; do
       _q_qa_tries=$((_q_qa_tries + 1))
-      _q_qa_sec=$(printf '%s\n' "$_q_qy_cand" | KL_Q_HEAD=$_q_qa_head KL_Q_ROOT=$_q_v LC_ALL=C awk -v mode=pack -v room="$_q_qa_room" -v esc="$_q_qa_esc" -v hb="$_q_qa_hb" -v maxn=5 -f "$_q_HOME/lib/query.awk" 2>/dev/null || :; printf x)
+      _q_qa_sec=$(printf '%s\n' "$_q_qy_cand" | Q_PRIVATE_DIR=$_q_priv_dir KL_Q_HEAD=$_q_qa_head KL_Q_ROOT=$_q_v LC_ALL=C awk -v mode=pack -v room="$_q_qa_room" -v esc="$_q_qa_esc" -v hb="$_q_qa_hb" -v maxn=5 -f "$_q_HOME/lib/query.awk" 2>/dev/null || :; printf x)
       _q_qa_sec=${_q_qa_sec%x}
       [ -n "$_q_qa_sec" ] || break
       _q_text=$_q_qa_base$_q_qa_sec$_q_a7_clar
@@ -6455,6 +6522,10 @@ _q_cmd_context() {
     _q_die err_no_vault
   fi
 
+  # Resolve once for this context invocation. All nested message and asset
+  # lookups inherit the result through command substitutions.
+  _q_ctx_lang=$(_q_lang)
+
   # The typed query as one clean line (valid UTF-8, no control byte, 512 bytes
   # at most); nothing left of it is an empty query.
   if [ "$_q_qy_on" -eq 1 ]; then
@@ -6696,28 +6767,66 @@ ${_q_text}"
     done
     _q_br_lock="$_q_v/$_q_SD/bridge.lock"
     _q_remember_lock_acquire "$_q_br_lock" note_busy || exit 1
-    _q_br_body="$_q_v/$_q_SD/context-body.$$.tmp"
-    _q_br_ag="$_q_v/$_q_SD/agents.$$.tmp"
-    _q_br_cl="$_q_v/$_q_SD/claude.$$.tmp"
+    _q_br_body='' _q_br_ag='' _q_br_cl='' _q_br_ba='' _q_br_bc=''
+    _q_br_restore=0
+    # shellcheck disable=SC2329 # called by the EXIT cleanup below
+    _q_bridge_restore_one() {
+      if [ -z "$2" ]; then
+        rm -f "$1"
+      elif ! cmp -s "$1" "$2"; then
+        mv "$2" "$1"
+      fi
+    }
     # shellcheck disable=SC2329 # called by the EXIT trap
     _q_bridge_cleanup() {
-      rm -f "$_q_br_body" "$_q_br_ag" "$_q_br_cl"
+      _q_br_keep=0
+      if [ "$_q_br_restore" -eq 1 ]; then
+        _q_bridge_restore_one "$_q_v/AGENTS.md" "$_q_br_ba" || _q_br_keep=1
+        _q_bridge_restore_one "$_q_v/CLAUDE.md" "$_q_br_bc" || _q_br_keep=1
+      fi
+      for _q_br_tmp in "$_q_br_body" "$_q_br_ag" "$_q_br_cl"; do
+        [ -z "$_q_br_tmp" ] || rm -f "$_q_br_tmp"
+      done
+      for _q_br_tmp in "$_q_br_ba" "$_q_br_bc"; do
+        [ -n "$_q_br_tmp" ] || continue
+        if [ "$_q_br_keep" -eq 1 ]; then
+          printf '%s\n' "$_q_br_tmp" >&2
+        else
+          rm -f "$_q_br_tmp"
+        fi
+      done
       _q_remember_lock_release "$_q_br_lock"
     }
     trap '_q_bridge_cleanup' EXIT
     _q_trap_signals
-    : >> "$_q_v/AGENTS.md" || _q_die err_note_write 1 AGENTS.md
-    : >> "$_q_v/CLAUDE.md" || _q_die err_note_write 1 CLAUDE.md
-    cp -p "$_q_v/AGENTS.md" "$_q_br_ag" || _q_die err_note_write 1 AGENTS.md
-    cp -p "$_q_v/CLAUDE.md" "$_q_br_cl" || _q_die err_note_write 1 CLAUDE.md
+    _q_br_body=$(mktemp "$_q_v/$_q_SD/context-body-XXXXXX") || _q_die err_note_write 1 bridge
+    _q_br_ag=$(mktemp "$_q_v/$_q_SD/agents-XXXXXX") || _q_die err_note_write 1 AGENTS.md
+    _q_br_cl=$(mktemp "$_q_v/$_q_SD/claude-XXXXXX") || _q_die err_note_write 1 CLAUDE.md
+    _q_br_ag_src=/dev/null _q_br_cl_src=/dev/null
+    if [ -e "$_q_v/AGENTS.md" ]; then
+      _q_br_ba=$(mktemp "$_q_v/$_q_SD/agents-backup-XXXXXX") || _q_die err_note_write 1 AGENTS.md
+      cp -p "$_q_v/AGENTS.md" "$_q_br_ba" || _q_die err_note_write 1 AGENTS.md
+      cp -p "$_q_br_ba" "$_q_br_ag" || _q_die err_note_write 1 AGENTS.md
+      _q_br_ag_src=$_q_br_ba
+    fi
+    if [ -e "$_q_v/CLAUDE.md" ]; then
+      _q_br_bc=$(mktemp "$_q_v/$_q_SD/claude-backup-XXXXXX") || _q_die err_note_write 1 CLAUDE.md
+      cp -p "$_q_v/CLAUDE.md" "$_q_br_bc" || _q_die err_note_write 1 CLAUDE.md
+      cp -p "$_q_br_bc" "$_q_br_cl" || _q_die err_note_write 1 CLAUDE.md
+      _q_br_cl_src=$_q_br_bc
+    fi
     printf '%s' "$_q_text_ag" > "$_q_br_body" || _q_die err_note_write 1 bridge
     awk -v start='<!-- knotlog:context:start -->' -v end='<!-- knotlog:context:end -->' \
-      -f "$_q_HOME/lib/block.awk" "$_q_v/AGENTS.md" < "$_q_br_body" > "$_q_br_ag" || _q_die err_note_write 1 AGENTS.md
+      -f "$_q_HOME/lib/block.awk" "$_q_br_ag_src" < "$_q_br_body" > "$_q_br_ag" || _q_die err_note_write 1 AGENTS.md
     printf '%s' "$_q_text" > "$_q_br_body" || _q_die err_note_write 1 bridge
     awk -v start='<!-- knotlog:context:start -->' -v end='<!-- knotlog:context:end -->' \
-      -f "$_q_HOME/lib/block.awk" "$_q_v/CLAUDE.md" < "$_q_br_body" > "$_q_br_cl" || _q_die err_note_write 1 CLAUDE.md
+      -f "$_q_HOME/lib/block.awk" "$_q_br_cl_src" < "$_q_br_body" > "$_q_br_cl" || _q_die err_note_write 1 CLAUDE.md
+    # Two renames cannot be atomic together. Restore both originals on an
+    # error or handled signal, including a signal immediately after a rename.
+    _q_br_restore=1
     mv "$_q_br_ag" "$_q_v/AGENTS.md" || _q_die err_note_write 1 AGENTS.md
     mv "$_q_br_cl" "$_q_v/CLAUDE.md" || _q_die err_note_write 1 CLAUDE.md
+    _q_br_restore=0
     _q_msg bridge_updated
     exit 0
   fi
@@ -6861,8 +6970,14 @@ _q_cmd_remember() {
     exit 1
   }
   _q_body=
+  _q_scan_meta=
+  _q_wm_tmp=
+  _q_pos_tmp=
   _q_remember_cleanup() {
     [ -z "${_q_body:-}" ] || rm -f "$_q_body"
+    [ -z "${_q_scan_meta:-}" ] || rm -f "$_q_scan_meta"
+    [ -z "${_q_wm_tmp:-}" ] || rm -f "$_q_wm_tmp"
+    [ -z "${_q_pos_tmp:-}" ] || rm -f "$_q_pos_tmp"
     [ -z "${_q_rot_lock:-}" ] || _q_remember_lock_release "$_q_rot_lock"
     _q_remember_lock_release "$_q_lock"
   }
@@ -6877,16 +6992,34 @@ _q_cmd_remember() {
   [ ! -f "$_q_log.1" ] || set -- "$@" "$_q_log.1"
   [ ! -f "$_q_log" ] || set -- "$@" "$_q_log"
   _q_slice=
+  _q_snap_pos=
+  _q_pos="$_q_v/$_q_SD/remembered.position"
+  _q_safe_target "$_q_v" "$_q_wm" || _q_die err_unsafe_write 1 "$_q_wm"
+  _q_safe_target "$_q_v" "$_q_pos" || _q_die err_unsafe_write 1 "$_q_pos"
   if [ "$#" -gt 0 ]; then
-    if [ -s "$_q_wm" ]; then
-      # The watermark is data, so read it from a file rather than -v.
-      _q_slice=$(awk '
-        FILENAME == ARGV[1] { wm = $0; next }
-        { if ($0 == wm) last = NR; line[NR] = $0 }
-        END { for (i = last ? last + 1 : 2; i <= NR; i++) if (i in line) print line[i] }
-      ' "$_q_wm" "$@") || _q_die err_note_write 1 "$_q_log"
-    else
-      _q_slice=$(cat "$@") || _q_die err_note_write 1 "$_q_log"
+    _q_log_locate "$_q_log" "$_q_wm" "$_q_pos"
+    _q_scan_meta=$(mktemp "${TMPDIR:-/tmp}/knotlog-scan-XXXXXX") || exit 1
+    # Record the exact final line consumed in the same pass as the slice.
+    # Captures can append while the rotation lock is held.
+    _q_slice=$(Q_POS_FILE=$_q_pos_file Q_POS_LINE=$_q_pos_line Q_CUR=$_q_log Q_META=$_q_scan_meta LC_ALL=C awk '
+      BEGIN { ready = (ENVIRON["Q_POS_FILE"] == "") }
+      {
+        if (!ready) {
+          if (FILENAME == ENVIRON["Q_POS_FILE"] && FNR == ENVIRON["Q_POS_LINE"]) ready = 1
+          next
+        }
+        print
+        kind = (FILENAME == ENVIRON["Q_CUR"] ? "current" : "previous"); line = FNR
+      }
+      END { if (kind != "") print kind, line > ENVIRON["Q_META"] }
+    ' "$@") || _q_die err_note_write 1 "$_q_log"
+    if [ -s "$_q_scan_meta" ]; then
+      IFS=' ' read -r _q_snap_kind _q_snap_line < "$_q_scan_meta" || _q_die err_note_write 1 "$_q_log"
+      if [ "$_q_snap_kind" = current ]; then _q_snap_file=$_q_log; else _q_snap_file=$_q_log.1; fi
+      _q_snap_ino=$(_q_log_inode "$_q_snap_file")
+      _q_snap_sig=$(_q_log_prefix "$_q_snap_file" "$_q_snap_line")
+      [ -n "$_q_snap_ino" ] && [ -n "$_q_snap_sig" ] || _q_die err_note_write 1 "$_q_log"
+      _q_snap_pos="v1 $_q_snap_ino $_q_snap_line $_q_snap_sig"
     fi
   fi
   _q_remember_lock_release "$_q_rot_lock"
@@ -7027,7 +7160,14 @@ _q_cmd_remember() {
   fi
   fi
 
-  printf '%s\n' "$_q_last" > "$_q_wm" || _q_die err_note_write 1 "$_q_wm"
+  # Publish the legacy row first, then the position. A crash between renames
+  # leaves a mismatched position, which replays safely on the next run.
+  _q_wm_tmp=$(mktemp "$_q_v/$_q_SD/remembered.XXXXXX") || _q_die err_note_write 1 "$_q_wm"
+  _q_pos_tmp=$(mktemp "$_q_v/$_q_SD/position.XXXXXX") || _q_die err_note_write 1 "$_q_pos"
+  printf '%s\n' "$_q_last" > "$_q_wm_tmp" || _q_die err_note_write 1 "$_q_wm"
+  printf '%s\n' "$_q_snap_pos" > "$_q_pos_tmp" || _q_die err_note_write 1 "$_q_pos"
+  mv "$_q_wm_tmp" "$_q_wm" || _q_die err_note_write 1 "$_q_wm"
+  mv "$_q_pos_tmp" "$_q_pos" || _q_die err_note_write 1 "$_q_pos"
 
   # B2: SessionEnd cannot reach the model, so a due review ask waits in
   # .knotlog/needs_review for the next `context --json SessionStart`; the

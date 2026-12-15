@@ -52,6 +52,7 @@ BEGIN {
   QBS = sprintf("%c", 92)
   qy_priv = ENVIRON["Q_PRIVATE_DIR"]
   while (length(qy_priv) && substr(qy_priv, length(qy_priv), 1) == "/") qy_priv = substr(qy_priv, 1, length(qy_priv) - 1)
+  qy_priv = private_fold(qy_priv)
   QBOM = sprintf("%c%c%c", 239, 187, 191)
   QWSL = "^[ " QTAB QCR "]+"
   QWSR = "[ " QTAB QCR "]+$"
@@ -113,6 +114,31 @@ function qy_isdate(s,   y, m, d, n) {
 }
 function qy_path(p) { return ((qy_root == "") ? "." : qy_root) "/" p }
 
+# Compare the Turkish letters in either NFC or NFD. Use literal UTF-8
+# sequences so this works in both byte-oriented and multibyte awk locales.
+# This is deliberately limited to the decompositions used in Turkish names.
+function private_fold(s) {
+  gsub("K", "K", s)
+  gsub("Ç", "Ç", s)
+  gsub("ç", "ç", s)
+  gsub("Ğ", "Ğ", s)
+  gsub("ğ", "ğ", s)
+  gsub("İ", "İ", s)
+  gsub("Ö", "Ö", s)
+  gsub("ö", "ö", s)
+  gsub("Ş", "Ş", s)
+  gsub("ş", "ş", s)
+  gsub("Ü", "Ü", s)
+  gsub("ü", "ü", s)
+  gsub("Â", "Â", s)
+  gsub("â", "â", s)
+  gsub("Î", "Î", s)
+  gsub("î", "î", s)
+  gsub("Û", "Û", s)
+  gsub("û", "û", s)
+  return s
+}
+
 # Match directory components as in digest.awk, including a non-ASCII
 # symbol prefix such as the default folder icon. The final component is a file.
 function qy_private(p,   parts, n, i, c, k, pre) {
@@ -120,7 +146,7 @@ function qy_private(p,   parts, n, i, c, k, pre) {
   while ((i = index(p, QBS)) > 0) p = substr(p, 1, i - 1) "/" substr(p, i + 1)
   n = split(p, parts, "/")
   for (i = 1; i < n; i++) {
-    c = parts[i]
+    c = private_fold(parts[i])
     if (c == qy_priv) return 1
     k = length(c) - length(qy_priv)
     if (k >= 2 && substr(c, k + 1) == qy_priv && substr(c, k, 1) == " ") {

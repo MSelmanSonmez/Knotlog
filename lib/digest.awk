@@ -25,6 +25,7 @@ BEGIN {
   vpre = (vault == "") ? "" : (vault == "/") ? "/" : vault "/"
   pname = priv
   while (substr(pname, length(pname)) == "/") pname = substr(pname, 1, length(pname) - 1)
+  pname = private_fold(pname)
   if (maxrows == "") maxrows = 15
   maxrows += 0
 }
@@ -62,11 +63,37 @@ function canon(p,   bs, a, t, parts, np, i, out, sp, stack) {
   if (t && sp > 0) out = out "/"
   return out
 }
+# Compare the Turkish letters in either NFC or NFD. Use literal UTF-8
+# sequences so this works in both byte-oriented and multibyte awk locales.
+# This is deliberately limited to the decompositions used in Turkish names.
+function private_fold(s) {
+  gsub("K", "K", s)
+  gsub("Ç", "Ç", s)
+  gsub("ç", "ç", s)
+  gsub("Ğ", "Ğ", s)
+  gsub("ğ", "ğ", s)
+  gsub("İ", "İ", s)
+  gsub("Ö", "Ö", s)
+  gsub("ö", "ö", s)
+  gsub("Ş", "Ş", s)
+  gsub("ş", "ş", s)
+  gsub("Ü", "Ü", s)
+  gsub("ü", "ü", s)
+  gsub("Â", "Â", s)
+  gsub("â", "â", s)
+  gsub("Î", "Î", s)
+  gsub("î", "î", s)
+  gsub("Û", "Û", s)
+  gsub("û", "û", s)
+  return s
+}
+
 # Is the directory component c the private folder? Whole component only:
 # the bare name, or the name behind an emoji-style prefix ("<symbols> name",
 # the prefix holding no ASCII at all). "Eski Kişisel İşler", "Kişisel İşlerim"
 # and a FILE called "Kişisel İşler" are not it.
 function private_comp(c,   k, pre) {
+  c = private_fold(c)
   if (c == pname) return 1
   k = length(c) - length(pname)
   if (k < 2 || substr(c, k + 1) != pname || substr(c, k, 1) != " ") return 0

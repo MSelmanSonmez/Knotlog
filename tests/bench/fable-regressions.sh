@@ -33,6 +33,9 @@ kl() { sh "$KL" "$@" </dev/null; }
 event() { printf '%s\n' '2026-06-15T10:12 | PostToolUse | Edit | notes/example.md' > "$V/.knotlog/activity.log"; }
 
 # M2: unsafe later targets must be detected before any digest is appended.
+# Git Bash can copy a file for ln -s when Windows symlinks are unavailable.
+printf 'probe\n' > "$W/out/symlink-target"
+if ln -s symlink-target "$W/out/symlink-probe" 2>/dev/null && [ -L "$W/out/symlink-probe" ]; then
 for target in Threads.md Last-Session.md; do
   vault "m2-${target%.md}"
   event
@@ -46,6 +49,9 @@ for target in Threads.md Last-Session.md; do
   check "M2 $target: no daily note on unsafe target" test ! -e "$V/700-Sessions/$(date +%F).md"
   check "M2 $target: no watermark" test ! -e "$V/.knotlog/remembered"
 done
+else
+  printf 'SKIP M2: real symbolic links are unavailable on this filesystem\n'
+fi
 
 # M3: simulate an append failure with a private cat shim, including the
 # SessionStart && path where POSIX errexit is suppressed inside functions.
