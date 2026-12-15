@@ -109,6 +109,28 @@ flowchart LR
 
 Hooks record which files the agent touched, `remember` turns that ledger into a dated session note, and the model writes down *why* in a reflection block inside it. At the next session start, `context` injects the recent sessions, open threads, your rules and your facts — within a fixed byte budget — so the agent picks up where you left off. Knotlog keeps the mechanical record; the meaning comes from the model that is already running.
 
+## Memory review and scoped context
+
+Knotlog can bring relevant notes into a task, surface decisions that need
+attention, and queue lessons for your approval. These commands work on the
+vault's Markdown files.
+
+```bash
+knotlog context --query "release checklist" --project "MyProject"
+knotlog review --project "MyProject"
+knotlog suggest --project "MyProject"
+knotlog pending
+```
+
+Query-based context is opt-in. Without a query, the default context behavior
+stays the same. To enable it for supported hooks and MCP, see the
+[configuration guide](docs/REFERENCE.md#shared-query-selection-mcp-claude-code-codex).
+
+Suggestions and review results are read-only. Use `knotlog propose` to queue a
+lesson and `knotlog pending --approve N` in your terminal to approve it.
+See the [reference](docs/REFERENCE.md) for source checks, privacy boundaries,
+and the limits of these checks.
+
 ## Supported agents
 
 | Agent | How Knotlog connects | Status |
