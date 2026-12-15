@@ -5847,9 +5847,16 @@ _q_ctx_query_apply() {
   _q_ctx_max "$_q_v"
   _q_qa_cap=$_q_cm
   # The sentinel x keeps the trailing line feeds that $( ) would strip.
+  _q_qa_used=
   _q_qa_best=$(_q_ctx_emit; printf x)
   _q_qa_len=$(printf '%s' "${_q_qa_best%x}" | LC_ALL=C wc -c | tr -d ' ')
   if [ "$_q_qa_len" -gt "$_q_qa_cap" ]; then
+    # Shared selection (_q_qy_ro=0) never fails a hook or a tool call over a
+    # full budget: the context without notes goes out as it always did.
+    if [ "$_q_qy_ro" -eq 0 ]; then
+      printf '%s' "${_q_qa_best%x}"
+      return 0
+    fi
     _q_die err_ctx_query_base 1 "$_q_qa_len" "$_q_qa_cap"
   fi
   _q_qa_room=$((_q_qa_cap - _q_qa_len))
@@ -5872,11 +5879,12 @@ _q_ctx_query_apply() {
       _q_qa_sec=$(printf '%s\n' "$_q_qy_cand" | KL_Q_HEAD=$_q_qa_head KL_Q_ROOT=$_q_v LC_ALL=C awk -v mode=pack -v room="$_q_qa_room" -v esc="$_q_qa_esc" -v hb="$_q_qa_hb" -v maxn=5 -f "$_q_HOME/lib/query.awk" 2>/dev/null || :; printf x)
       _q_qa_sec=${_q_qa_sec%x}
       [ -n "$_q_qa_sec" ] || break
-      _q_text=$_q_qa_base$_q_qa_sec
+      _q_text=$_q_qa_base$_q_qa_sec$_q_a7_clar
       _q_qa_try=$(_q_ctx_emit; printf x)
       _q_qa_n=$(printf '%s' "${_q_qa_try%x}" | LC_ALL=C wc -c | tr -d ' ')
       if [ "$_q_qa_n" -le "$_q_qa_cap" ]; then
         _q_qa_best=$_q_qa_try
+        _q_qa_used=$_q_qa_sec
         break
       fi
       # Measured over the limit (the estimate was short): ask for less, again.
@@ -5884,6 +5892,199 @@ _q_ctx_query_apply() {
     done
   fi
   printf '%s' "${_q_qa_best%x}"
+}
+
+_q_a7_cfg() {
+  # One value of the vault's config, empty when the key or the file is absent.
+  # $1: key. Needs $_q_v.
+  [ -f "$_q_v/$_q_SD/config" ] || return 0
+  awk -F= -v k="$1" '$1==k{sub(/^[^=]*=/,"");print;exit}' "$_q_v/$_q_SD/config" 2>/dev/null || true
+}
+
+_q_a7_hook_read() {
+  # The prompt hook's payload, read once from stdin: the typed prompt, whether
+  # the agent host sent it (synthetic turn), and a checksum of the session id
+  # (the session id itself is not kept). The prompt is held in memory only.
+  _q_a7_in=$(head -c "${QUIPU_MAX_STDIN:-65536}" 2>/dev/null || true)
+  _q_prompt=$(printf '%s' "$_q_a7_in" | awk -f "$_q_HOME/lib/jsonfield.awk" -f "$_q_HOME/lib/prompt.awk" 2>/dev/null || true)
+  _q_prompt=${_q_prompt#"${_q_prompt%%[![:space:]]*}"}
+  _q_synth=0
+  case "$_q_prompt" in
+    '<task-notification'*|'<cross-session-message'*|'<side-sessions-event'*|'<agent-message'*|'[SYSTEM NOTIFICATION'*) _q_synth=1 ;;
+  esac
+  _q_a7_sid=$(printf '%s' "$_q_a7_in" | awk -f "$_q_HOME/lib/jsonfield.awk" -f "$_q_HOME/lib/sessionid.awk" 2>/dev/null || true)
+  if [ -n "$_q_a7_sid" ]; then
+    _q_a7_sid=$(printf '%s' "$_q_a7_sid" | cksum | awk '{ print $1 }')
+  fi
+  _q_a7_in=
+  _q_pr_have=1
+}
+
+_q_a7_prep() {
+  # Shared query selection (A7): MCP `knotlog_context`, and the Claude Code and
+  # Codex UserPromptSubmit hook, all arrive here. Opt-in with `ctx_query=on` in
+  # the vault's config; without it nothing below runs and the context is what
+  # it always was (the hook's stdin is not even read). The scope (project,
+  # machine) comes from the vault's config only: no client, flag or payload
+  # can widen it. On success it turns on the same query machinery `context
+  # --query` uses (_q_qy_on=1) with _q_qy_ro=0 (shared mode).
+  [ "$(_q_a7_cfg ctx_query)" = on ] || return 0
+  if [ "$_q_a7_arg" -eq 1 ]; then
+    _q_a7_t=$_q_a7_q
+  else
+    [ ! -t 0 ] || return 0
+    _q_a7_hook_read
+    [ "$_q_synth" -eq 0 ] || return 0
+    _q_a7_t=$_q_prompt
+  fi
+  _q_a7_t=$(printf '%s\n' "$_q_a7_t" | LC_ALL=C awk -v mode=squeeze -f "$_q_HOME/lib/query.awk" 2>/dev/null || true)
+  [ -n "$_q_a7_t" ] || return 0
+  _q_qy=$_q_a7_t
+  _q_a7_t=
+  _q_qy_p=$(_q_a7_cfg ctx_query_project)
+  _q_qy_m=$(_q_a7_cfg ctx_query_machine)
+  _q_qy_d=
+  _q_qy_on=1
+}
+
+_q_a7_select() {
+  # The selector of `context --query` (_q_ctx_query_find, so the same sources
+  # for the same query) under a time limit: run in the background, watched by a
+  # timer. A selector that fails, is killed or finds nothing leaves
+  # $_q_qy_cand empty, and the context goes out without notes. Limit: seconds,
+  # KNOTLOG_CTX_QUERY_TIMEOUT, else ctx_query_timeout= in the config, else 2
+  # (Codex clamps hook timeouts to 3); 1..30. The selector's children are not
+  # killed with it; they end on their own, writing to nobody.
+  _q_a7_lim=${KNOTLOG_CTX_QUERY_TIMEOUT:-}
+  case $_q_a7_lim in ''|*[!0-9]*) _q_a7_lim=$(_q_a7_cfg ctx_query_timeout) ;; esac
+  case $_q_a7_lim in ''|*[!0-9]*|0*) _q_a7_lim=2 ;; esac
+  [ "$_q_a7_lim" -le 30 ] || _q_a7_lim=30
+  _q_qy_cand=
+  _q_a7_tmp=$(mktemp "${TMPDIR:-/tmp}/knotlog-sel-XXXXXX" 2>/dev/null) || return 0
+  ( _q_ctx_query_find; printf '%s' "$_q_qy_cand" > "$_q_a7_tmp" ) </dev/null >/dev/null 2>&1 &
+  _q_a7_pid=$!
+  ( sleep "$_q_a7_lim"; kill "$_q_a7_pid" ) </dev/null >/dev/null 2>&1 &
+  _q_a7_wd=$!
+  _q_a7_rc=0
+  { wait "$_q_a7_pid"; } 2>/dev/null || _q_a7_rc=$?
+  kill "$_q_a7_wd" 2>/dev/null || true
+  _q_qy_cand=
+  if [ "$_q_a7_rc" -eq 0 ]; then
+    _q_qy_cand=$(cat "$_q_a7_tmp" 2>/dev/null || true)
+  fi
+  rm -f "$_q_a7_tmp"
+}
+
+_q_a7_unseen() {
+  # Drops the notes this session already received (hook mode: the session id
+  # is in the payload). State: .knotlog/ctx_query_seen, lines "checksum TAB path";
+  # paths only, never a query.
+  [ -n "$_q_a7_sid" ] && [ -n "$_q_qy_cand" ] || return 0
+  _q_a7_f="$_q_v/$_q_SD/ctx_query_seen"
+  [ -f "$_q_a7_f" ] || return 0
+  _q_safe_target "$_q_v" "$_q_a7_f" || return 0
+  _q_a7_tab=$(printf '\t')
+  # A note counts as seen only with the same content: lines are "checksum TAB
+  # path TAB content-fingerprint"; an edited note, or an old two-field line,
+  # does not match and is offered again.
+  _q_a7_keep=$(printf '%s\n' "$_q_qy_cand" | while IFS= read -r _q_a7_p; do
+    [ -n "$_q_a7_p" ] || continue
+    printf '%s\t%s\n' "$_q_a7_p" "$(_q_a7_fp "$_q_a7_p")"
+  done | KL_A7_FILE=$_q_a7_f KL_A7_SID=$_q_a7_sid LC_ALL=C awk -F "$_q_a7_tab" -v tab="$_q_a7_tab" '
+    BEGIN {
+      f = ENVIRON["KL_A7_FILE"]; s = ENVIRON["KL_A7_SID"]
+      while ((getline line < f) > 0) { split(line, a, tab); if (a[1] == s) seen[a[2] tab a[3]] = 1 }
+      close(f)
+    }
+    !($0 in seen) { print $1 }') || return 0
+  _q_qy_cand=$_q_a7_keep
+}
+
+_q_a7_fp() {
+  # Content fingerprint of one vault note ("crc-size" of its bytes), empty when
+  # it cannot be read. $1: vault-relative path. Never printed anywhere but the seen file.
+  [ -f "$_q_v/$1" ] || return 0
+  cksum < "$_q_v/$1" 2>/dev/null | awk '{ print $1 "-" $2 }' || true
+}
+
+_q_a7_forget() {
+  # SessionStart after a compaction (payload source "compact"): the agent no
+  # longer holds what it was given, so this session's seen lines are dropped and
+  # its notes can be offered again. Other sessions' lines stay. Best effort.
+  [ ! -t 0 ] || return 0
+  _q_a7_fin=$(head -c "${QUIPU_MAX_STDIN:-65536}" 2>/dev/null || true)
+  _q_a7_src=$(printf '%s' "$_q_a7_fin" | awk -v fld=source -f "$_q_HOME/lib/jsonfield.awk" -f "$_q_HOME/lib/sessionid.awk" 2>/dev/null || true)
+  [ "$_q_a7_src" = compact ] || return 0
+  _q_a7_s=$(printf '%s' "$_q_a7_fin" | awk -f "$_q_HOME/lib/jsonfield.awk" -f "$_q_HOME/lib/sessionid.awk" 2>/dev/null || true)
+  _q_a7_fin=
+  [ -n "$_q_a7_s" ] || return 0
+  _q_a7_s=$(printf '%s' "$_q_a7_s" | cksum | awk '{ print $1 }')
+  _q_a7_f="$_q_v/$_q_SD/ctx_query_seen"
+  [ -f "$_q_a7_f" ] || return 0
+  _q_safe_target "$_q_v" "$_q_a7_f" || return 0
+  { awk -F "$(printf '\t')" -v s="$_q_a7_s" '$1 != s' "$_q_a7_f" > "$_q_a7_f.tmp" && mv -f "$_q_a7_f.tmp" "$_q_a7_f"; } 2>/dev/null || rm -f "$_q_a7_f.tmp"
+  return 0
+}
+
+_q_a7_ambig() {
+  # Unscoped shared selection (no ctx_query_project): when the first notes
+  # (the most that go out, 5) carry two or more different project: keys, no
+  # project is chosen; _q_a7_clar becomes one line naming at most two of them
+  # (byte order, so not a ranking) and asking which project is meant. Only keys
+  # that are plain tokens (A-Z a-z 0-9 . _ -, at most 64 bytes) are named or counted.
+  _q_a7_clar=
+  [ -z "$_q_qy_p" ] && [ -n "$_q_qy_cand" ] || return 0
+  _q_a7_names=$(printf '%s\n' "$_q_qy_cand" | head -n 5 | KL_Q_ROOT=$_q_v LC_ALL=C awk '
+    BEGIN { root = ENVIRON["KL_Q_ROOT"]; tab = sprintf("%c", 9) }
+    length($0) {
+      f = root "/" $0; n = 0; v = ""
+      while ((getline line < f) > 0) {
+        n++; sub(/\r$/, "", line)
+        if (n == 1) { if (line != "---") break; continue }
+        if (line == "---") break
+        if (line ~ /^project:/) { v = substr(line, 9); gsub(/^[ \t]+|[ \t]+$/, "", v); break }
+      }
+      close(f)
+      if (length(v) >= 2 && substr(v, 1, 1) ~ /["\047]/ && substr(v, length(v), 1) == substr(v, 1, 1)) v = substr(v, 2, length(v) - 2)
+      if (v ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ && length(v) <= 64 && !(v in seen)) { seen[v] = 1; k++; names[k] = v }
+    }
+    END {
+      if (k < 2) exit
+      a = names[1]; b = names[2]
+      for (i = 1; i <= k; i++) if (names[i] < a) a = names[i]
+      for (i = 1; i <= k; i++) if (names[i] != a && (b == a || names[i] < b)) b = names[i]
+      print a ", " b
+    }' 2>/dev/null || true)
+  [ -n "$_q_a7_names" ] || return 0
+  # shellcheck disable=SC2059
+  _q_a7_clar=$(printf "$(_q_msg ctx_query_ambig)\n" "$_q_a7_names"; printf x)
+  _q_a7_clar=${_q_a7_clar%x}
+}
+
+_q_a7_record() {
+  # Remembers which notes this session was actually given (the ones whose
+  # path line is in the section that went out). Best effort: a failure here
+  # only means a note may be offered again.
+  [ -n "$_q_a7_sid" ] && [ -n "$_q_qa_used" ] && [ -n "$_q_qy_cand" ] || return 0
+  _q_a7_f="$_q_v/$_q_SD/ctx_query_seen"
+  _q_safe_target "$_q_v" "$_q_a7_f" || return 0
+  _q_a7_add=$(printf '%s\n' "$_q_qy_cand" | while IFS= read -r _q_a7_p; do
+    [ -n "$_q_a7_p" ] || continue
+    case "
+$_q_qa_used" in
+      *"
+- $_q_a7_p
+"*) printf '%s\t%s\t%s\n' "$_q_a7_sid" "$_q_a7_p" "$(_q_a7_fp "$_q_a7_p")" ;;
+    esac
+  done)
+  [ -n "$_q_a7_add" ] || return 0
+  { printf '%s\n' "$_q_a7_add" >> "$_q_a7_f"; } 2>/dev/null || return 0
+  _q_a7_n=$(wc -l < "$_q_a7_f" 2>/dev/null | tr -d ' ') || return 0
+  case $_q_a7_n in ''|*[!0-9]*) return 0 ;; esac
+  if [ "$_q_a7_n" -gt 400 ]; then
+    { tail -n 200 "$_q_a7_f" > "$_q_a7_f.tmp" && mv -f "$_q_a7_f.tmp" "$_q_a7_f"; } 2>/dev/null || rm -f "$_q_a7_f.tmp"
+  fi
+  return 0
 }
 
 _q_cmd_context() {
@@ -5894,11 +6095,19 @@ _q_cmd_context() {
   _q_copilot=0
   _q_ag=0
   _q_qy_on=0
+  _q_qy_ro=0
   _q_qy=
   _q_qy_p=
   _q_qy_m=
   _q_qy_d=
   _q_qy_cand=
+  _q_a7_arg=0
+  _q_a7_q=
+  _q_a7_sid=
+  _q_qa_used=
+  _q_a7_clar=
+  _q_pr_have=0
+  _q_synth=0
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -5908,7 +6117,8 @@ _q_cmd_context() {
       --cursor) _q_cursor=1; shift ;;
       --copilot) _q_copilot=1; shift ;;
       --antigravity) _q_ag=1; shift ;;
-      --query) [ "$#" -ge 2 ] || _q_die err_missing_arg 2; _q_qy_on=1; _q_qy=$2; shift 2 ;;
+      --query) [ "$#" -ge 2 ] || _q_die err_missing_arg 2; _q_qy_on=1; _q_qy_ro=1; _q_qy=$2; shift 2 ;;
+      --shared-query) [ "$#" -ge 2 ] || _q_die err_missing_arg 2; _q_a7_arg=1; _q_a7_q=$2; shift 2 ;;
       --project | --machine | --as-of)
         if [ "$#" -lt 2 ] || [ -z "$2" ]; then _q_die err_missing_arg 2; fi
         case $1 in
@@ -5933,6 +6143,12 @@ _q_cmd_context() {
   fi
   if [ "$_q_qy_on" -eq 0 ] && [ -n "$_q_qy_p$_q_qy_m$_q_qy_d" ]; then
     _q_die err_ctx_query_opts 2
+  fi
+  # --shared-query is the opt-in selection for tool servers (MCP); it takes no
+  # scope flag (the scope is the vault's) and does not mix with --query,
+  # --bridge or the Stop event.
+  if [ "$_q_a7_arg" -eq 1 ] && { [ "$_q_qy_on" -eq 1 ] || [ "$_q_bridge" -eq 1 ] || [ "$_q_ev" = Stop ]; }; then
+    _q_die err_conflict 2
   fi
 
   _q_v=$(_q_vault)
@@ -5966,6 +6182,12 @@ _q_cmd_context() {
       fi
       exit 0
     fi
+  fi
+
+  # Shared query selection (A7): opt-in by the vault's config, for --shared-query
+  # and for the Claude Code / Codex UserPromptSubmit hook. See _q_a7_prep.
+  if [ "$_q_qy_on" -eq 0 ] && [ "$_q_ev" != Stop ] && { [ "$_q_a7_arg" -eq 1 ] || { [ "$_q_ev" = UserPromptSubmit ] && [ "$_q_ag" -eq 0 ]; }; }; then
+    _q_a7_prep
   fi
 
   if [ "$_q_ev" = Stop ]; then
@@ -6012,10 +6234,21 @@ _q_cmd_context() {
     exit 0
   fi
 
+  # After a compaction the session has lost what it was given: forget it (opt-in).
+  if [ "$_q_ev" = SessionStart ] && [ "$_q_ag" -eq 0 ] && [ "$_q_qy_on" -eq 0 ] && [ "$(_q_a7_cfg ctx_query)" = on ] && [ "$(_q_a7_cfg ctx_query_dedupe)" = on ]; then
+    _q_a7_forget
+  fi
+
   # Opt-in --query: pick the notes now, before the context below consumes any
   # one-shot state, so a bad scope argument stops the run with nothing spent.
   if [ "$_q_qy_on" -eq 1 ]; then
-    _q_ctx_query_find
+    if [ "$_q_qy_ro" -eq 1 ]; then
+      _q_ctx_query_find
+    else
+      _q_a7_select
+      [ "$(_q_a7_cfg ctx_query_dedupe)" != on ] || _q_a7_unseen
+      _q_a7_ambig
+    fi
   fi
 
   case "$_q_ev" in
@@ -6027,8 +6260,7 @@ _q_cmd_context() {
   # Synthetic turn: the agent host fires the prompt hook for its own messages
   # (task notifications, cross-session messages); those are not user turns, so
   # neither reminder below is spent on them. Unreadable stdin counts as real.
-  _q_synth=0
-  if [ -n "$_q_now_only" ] && [ ! -t 0 ]; then
+  if [ "$_q_pr_have" -eq 0 ] && [ -n "$_q_now_only" ] && [ ! -t 0 ]; then
     _q_prompt=$(head -c "${QUIPU_MAX_STDIN:-65536}" 2>/dev/null | awk -f "$_q_HOME/lib/jsonfield.awk" -f "$_q_HOME/lib/prompt.awk" 2>/dev/null || true)
     _q_prompt=${_q_prompt#"${_q_prompt%%[![:space:]]*}"}
     case "$_q_prompt" in
@@ -6038,7 +6270,7 @@ _q_cmd_context() {
 
   # Nudge (C-19/C-20): only --json UserPromptSubmit or BeforeAgent (Gemini), once more than
   # QUIPU_NUDGE_AFTER lines accumulate past the watermarks.
-  if [ "$_q_qy_on" -eq 0 ] && [ "$_q_synth" -eq 0 ] && [ -n "$_q_ev" ] && { [ "$_q_ev" = UserPromptSubmit ] || [ "$_q_ev" = BeforeAgent ]; } && [ -s "$_q_log" ]; then
+  if [ "$_q_qy_ro" -eq 0 ] && [ "$_q_synth" -eq 0 ] && [ -n "$_q_ev" ] && { [ "$_q_ev" = UserPromptSubmit ] || [ "$_q_ev" = BeforeAgent ]; } && [ -s "$_q_log" ]; then
     _q_nudge_after=${QUIPU_NUDGE_AFTER:-50}
     _q_total=$(wc -l < "$_q_log" | tr -d ' ')
     _q_last=0
@@ -6068,7 +6300,7 @@ _q_cmd_context() {
   fi
 
   # Checkpoint reminder on UserPromptSubmit (and BeforeAgent, Gemini)
-  if [ "$_q_qy_on" -eq 0 ] && [ "$_q_synth" -eq 0 ] && [ -n "$_q_ev" ] && { [ "$_q_ev" = UserPromptSubmit ] || [ "$_q_ev" = BeforeAgent ]; }; then
+  if [ "$_q_qy_ro" -eq 0 ] && [ "$_q_synth" -eq 0 ] && [ -n "$_q_ev" ] && { [ "$_q_ev" = UserPromptSubmit ] || [ "$_q_ev" = BeforeAgent ]; }; then
     _q_now_epoch=$(date +%s)
     _q_cp_nudged=0
     if [ -f "$_q_v/$_q_SD/checkpoint_nudged" ]; then
@@ -6095,7 +6327,7 @@ _q_cmd_context() {
     # (and for the SessionStart after a compaction); shown once, then deleted.
     if [ -f "$_q_v/$_q_SD/needs_review" ]; then
       _q_rvask=$(cat "$_q_v/$_q_SD/needs_review")
-      [ "$_q_qy_on" -eq 1 ] || rm -f "$_q_v/$_q_SD/needs_review"
+      [ "$_q_qy_ro" -eq 1 ] || rm -f "$_q_v/$_q_SD/needs_review"
       _q_text="${_q_rvask}
 ${_q_text}"
     fi
@@ -6103,7 +6335,7 @@ ${_q_text}"
     # context; the flag file is deleted here (single shot).
     if [ -f "$_q_v/$_q_SD/needs_reflection" ]; then
       _q_miss=$(cat "$_q_v/$_q_SD/needs_reflection")
-      [ "$_q_qy_on" -eq 1 ] || rm -f "$_q_v/$_q_SD/needs_reflection"
+      [ "$_q_qy_ro" -eq 1 ] || rm -f "$_q_v/$_q_SD/needs_reflection"
       _q_miss_day=${_q_miss%% *}
       _q_miss_n=${_q_miss#* }
       # ctx_reflect_missed carries two %s (day, count); resolved by printf.
@@ -6165,6 +6397,7 @@ ${_q_text}"
 
   if [ "$_q_qy_on" -eq 1 ]; then
     _q_ctx_query_apply
+    if [ "$_q_qy_ro" -eq 0 ] && [ "$(_q_a7_cfg ctx_query_dedupe)" = on ]; then _q_a7_record; fi
   else
     _q_ctx_emit
   fi
@@ -10072,6 +10305,13 @@ case "$_q_cmd" in
   uninstall) shift; _q_cmd_uninstall "$@" ;;
   update) shift; _q_cmd_update "$@" ;;
   rollback) shift; _q_cmd_rollback "$@" ;;
+  hook-session-start)
+    # Both commands need the same payload. A pipe consumed by remember cannot
+    # be read again by context (including after a compaction).
+    _q_start_payload=$(head -c "${QUIPU_MAX_STDIN:-65536}" 2>/dev/null || true)
+    printf '%s' "$_q_start_payload" | _q_cmd_remember &&
+      printf '%s' "$_q_start_payload" | _q_cmd_context --json SessionStart
+    ;;
   context) shift; _q_cmd_context "$@" ;;
   remember) shift; _q_cmd_remember "$@" ;;
   mcp) shift; _q_cmd_mcp "$@" ;;

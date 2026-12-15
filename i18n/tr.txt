@@ -46,6 +46,7 @@ err_ctx_query_opts=--project, --machine ve --as-of yalnızca --query ile çalı�
 err_ctx_query_base=context --query: eşleşen not olmadan bağlam %s bayt, ctx_max ise %s; hiçbir şey yazdırılmadı (ctx_max değerini artırın ya da --query olmadan çalıştırın)
 ctx_query_head=İlgili notlar (context --query):
 ctx_query_skip=context --query: bir dosya ya da klasör adında kontrol karakteri var; hiçbir not eklenmedi
+ctx_query_ambig=Hangi proje kastediliyor? Yukarıdaki notlar birden çok projeden geliyor (örneğin %s); hiçbiri seçilmedi. Kullanıcıya hangisi olduğunu sorun ya da ctx_query_project ayarlayın.
 err_missing_arg=zorunlu argüman eksik
 err_unknown_flag=bilinmeyen bayrak: %s
 err_note_args=note tam olarak bir tırnaklı metin argümanı alır

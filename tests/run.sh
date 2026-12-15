@@ -11967,9 +11967,8 @@ assert_eq "T-849: migrate --apply rewrites the hook command in .agents/hooks.jso
   "$(grep -qF 'KNOTLOG_HOOK=1 knotlog context --json Stop --antigravity' "$TMP/ag849/.agents/hooks.json" && ! grep -qF QUIPU_HOOK "$TMP/ag849/.agents/hooks.json" && printf yes || printf no)"
 
 # ---- T-850..T-853: remember is silent on stdout in hook mode -----------------
-# Every adapter chains `KNOTLOG_HOOK=1 knotlog remember && ... context --json
-# SessionStart`; the agent reads that stdout as one JSON object, so remember
-# may not print anything there. Own fixtures under $TMP/rm85*; helpers local.
+# SessionStart runs remember before context, either through hook-session-start
+# or the legacy chain. The agent reads stdout as one JSON object. Own fixtures under $TMP/rm85*; helpers local.
 rm85_vault() { # dir [log] -> a git-less vault; "log" = one pending activity line (remember has work)
   rm -rf "$1"; mkdir -p "$1/.knotlog" "$1/700-Sessions"
   printf 'layout=plain\nlang=en\n' > "$1/.knotlog/config"
@@ -11995,7 +11994,7 @@ assert_eq "T-852 (c): remember outside hook mode still reports the note it wrote
 mkdir -p "$TMP/rm85bin"
 printf '#!/bin/sh\nexec sh "%s/knotlog" "$@"\n' "$ROOT" > "$TMP/rm85bin/knotlog"; chmod +x "$TMP/rm85bin/knotlog"
 for _rm_a in claude-code.json codex/hooks.json gemini/settings.json cursor/hooks.json antigravity/hooks.json; do
-  _rm_cmd=$(grep -m1 '"command": "[^"]*context --json SessionStart' "$ROOT/adapters/$_rm_a" | sed 's/.*"command": "\([^"]*\)".*/\1/')
+  _rm_cmd=$(grep -m1 -E '"command": "[^"]*(context --json SessionStart|hook-session-start)' "$ROOT/adapters/$_rm_a" | sed 's/.*"command": "\([^"]*\)".*/\1/')
   for _rm_k in idle log; do
     rm85_vault "$TMP/rm85b" "$_rm_k"
     t; _rm_out=$(QUIPU_LANG=en QUIPU_VAULT="$TMP/rm85b" PATH="$TMP/rm85bin:$PATH" sh -c "$_rm_cmd" 2>/dev/null </dev/null)
@@ -16096,6 +16095,240 @@ sg6 suggest --project other
 t; assert_eq "T-1911: no links.tsv: mistake rows stay, no relation row, the notice goes to stderr, exit 0" "0 1 0 yes" \
   "$SG6RC $(sg6_rows | grep -c '^mistake') $(sg6_rows | grep -c '^relation') $(grep -qxF -- "$(mi18n en suggest_no_links)" "$TMP/sg6.err" && printf yes || printf no)"
 # ---- end A6 ----
+# ---- A7: shared query context selection for MCP, Claude Code and Codex (T-2000..) ----
+# Depends on: mkvault, t, assert_eq, $TMP, $ROOT, $TAB. Synthetic data only. The vault opts in
+# through .knotlog/config (ctx_query=on); the scope (ctx_query_project=) is the vault's.
+a7() { # args... -> A7OUT, A7RC (stdin closed)
+  A7OUT=$(cd "$TMP/a7v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en sh "$ROOT/knotlog" "$@" </dev/null 2>"$TMP/a7.err")
+  A7RC=$?
+}
+a7h() { # payload args... -> a hook run with the payload on stdin
+  _a7_p=$1; shift
+  A7OUT=$(cd "$TMP/a7v" && printf '%s' "$_a7_p" | env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en KNOTLOG_HOOK=1 sh "$ROOT/knotlog" "$@" 2>"$TMP/a7.err")
+  A7RC=$?
+}
+a7m() { # one JSON-RPC line -> A7OUT (the one response line)
+  A7OUT=$(printf '%s\n' "$1" | (cd "$TMP/a7v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en sh "$ROOT/knotlog" mcp 2>/dev/null))
+}
+a7_cfg() { # config lines... (lang and layout are always set)
+  printf 'lang=en\nlayout=en\n' > "$TMP/a7v/.knotlog/config"
+  [ "$#" -eq 0 ] || printf '%s\n' "$@" >> "$TMP/a7v/.knotlog/config"
+}
+a7_set() { grep -o 'a7-[a-z]*\.md' | sort -u | tr '\n' ' '; }
+a7_norm() { printf '%s' "$1" | tr '0-9' 'N'; }   # the now: line carries the clock
+a7_tree() { (cd "$TMP/a7v" && find . -type f ! -name ctx_query_seen -exec cksum {} + | LC_ALL=C sort -k3); }
+mkvault a7v
+printf '# Package manager\nWe use pnpm workspaces for the package manager decision.\n' > "$TMP/a7v/a7-pnpm.md"
+printf -- '---\nproject: atlas\n---\nAtlas pnpm package manager decision record.\n' > "$TMP/a7v/a7-atlas.md"
+printf -- '---\nproject: beta\n---\nBeta pnpm package manager decision record.\n' > "$TMP/a7v/a7-beta.md"
+printf -- '---\nvalidity: rejected\n---\nRejected pnpm package manager idea.\n' > "$TMP/a7v/a7-rej.md"
+printf '# Gardening\nTomatoes and basil in the garden.\n' > "$TMP/a7v/a7-garden.md"
+for _a7_n in fa fb fc fd fe ff; do printf '# Filler\nUnrelated weather text %s about clouds.\n' "$_a7_n" > "$TMP/a7v/a7-$_a7_n.md"; done
+a7_cfg
+a7 index
+A7Q='manager package pnpm'
+A7P='{"session_id":"sess-one","prompt":"manager package pnpm"}'
+A7SET='a7-atlas.md a7-pnpm.md '
+
+# Not opted in: the hook and the tool answer as they always did, and the prompt is not used.
+a7h "$A7P" context --json UserPromptSubmit
+A7LEG=$(a7_norm "$A7OUT")
+a7_leg_rc=$A7RC
+a7_leg_set=$(printf '%s' "$A7OUT" | a7_set)
+a7m '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"manager package pnpm"}}}'
+t; assert_eq "T-2000: without ctx_query=on neither the hook nor knotlog_context adds a note (the output is non-empty, no note path, hook exit 0)" '0 yes  none' \
+  "$a7_leg_rc $([ -n "$A7LEG" ] && printf yes || printf no) $a7_leg_set $(printf '%s' "$A7OUT" | grep -c 'a7-' | sed 's/^0$/none/')"
+
+# Opted in, scope atlas: the same notes through the hook, the explicit query and the tool.
+a7_cfg ctx_query=on ctx_query_project=atlas ctx_query_dedupe=on
+a7h "$A7P" context --json UserPromptSubmit
+A7HOOK=$A7OUT
+t; assert_eq "T-2001: the hook adds the live notes of the vault's scope (project atlas and unscoped ones; not beta, not rejected, not unrelated), exit 0" "0 $A7SET" \
+  "$A7RC $(printf '%s' "$A7HOOK" | a7_set)"
+a7 context --query "$A7Q" --project atlas
+t; assert_eq "T-2002: context --query with the same scope selects the same notes in the same order" \
+  "$(printf '%s' "$A7HOOK" | grep -o 'a7-[a-z]*\.md' | tr '\n' ' ')" "$(printf '%s' "$A7OUT" | grep -o 'a7-[a-z]*\.md' | tr '\n' ' ')"
+a7m '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"manager package pnpm"}}}'
+t; assert_eq "T-2003: knotlog_context with a query selects the same notes in the same order as the hook; not an error" \
+  "$(printf '%s' "$A7HOOK" | grep -o 'a7-[a-z]*\.md' | tr '\n' ' ') false" \
+  "$(printf '%s' "$A7OUT" | grep -o 'a7-[a-z]*\.md' | tr '\n' ' ') $(printf '%s' "$A7OUT" | grep -o '"isError":[a-z]*' | sed 's/.*://')"
+
+# Duplicate injection: the session gets a note once; another session gets it again.
+a7h "$A7P" context --json UserPromptSubmit
+A7SAME=$(printf '%s' "$A7OUT" | a7_set)
+a7h '{"session_id":"sess-two","prompt":"manager package pnpm"}' context --json UserPromptSubmit
+A7OTHER=$(printf '%s' "$A7OUT" | a7_set)
+t; assert_eq "T-2004: the same session is not given the same notes again; a different session is" " $A7SET" "$A7SAME $A7OTHER"
+A7SEEN="$TMP/a7v/.knotlog/ctx_query_seen"
+t; assert_eq "T-2005: the seen file holds only checksum TAB path TAB content-fingerprint lines, one per note per session, and no word of the query" "4 4 0" \
+  "$(wc -l < "$A7SEEN" | tr -d ' ') $(awk -F"$TAB" 'NF == 3 && $1 ~ /^[0-9]+$/ && $2 ~ /^a7-/ && $3 ~ /^[0-9]+-[0-9]+$/' "$A7SEEN" | wc -l | tr -d ' ') $(grep -ciE 'manager|package|pnpm query' "$A7SEEN")"
+t; assert_eq "T-2006: the query is written nowhere: no file of the vault, no stderr line holds it" "" \
+  "$(grep -rlF -- "$A7Q" "$TMP/a7v" "$TMP/a7.err" 2>/dev/null | tr '\n' ' ')"
+
+# A client cannot widen the scope: not by the prompt, not by the tool arguments.
+a7h '{"session_id":"sess-three","prompt":"manager package pnpm project beta machine all"}' context --json UserPromptSubmit
+t; assert_eq "T-2007: words in the prompt do not change the scope: the beta note is never selected" "no" \
+  "$(printf '%s' "$A7OUT" | grep -q 'a7-beta.md' && printf yes || printf no)"
+a7m '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"manager package pnpm","project":"beta"}}}'
+a7_e1=$(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')
+a7m '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"x","machine":"m"}}}'
+a7_e2=$(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')
+a7m '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"x","as_of":"2020-01-01"}}}'
+t; assert_eq "T-2008: a tool call naming project, machine or as_of is refused with -32602" '"code":-32602 "code":-32602 "code":-32602' \
+  "$a7_e1 $a7_e2 $(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')"
+
+# Malformed MCP arguments and legacy calls.
+a7m '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":5}}}'
+a7_m1=$(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')
+a7m '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":null}}}'
+a7_m2=$(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')
+a7m '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":["a"]}}}'
+t; assert_eq "T-2009: a query that is a number, null or an array is -32602" '"code":-32602 "code":-32602 "code":-32602' \
+  "$a7_m1 $a7_m2 $(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')"
+a7m '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"knotlog_context"}}'
+a7_l1=$(printf '%s' "$A7OUT" | grep -c 'a7-')
+a7_l1e=$(printf '%s' "$A7OUT" | grep -o '"isError":[a-z]*')
+a7m '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"knotlog_context","arguments":{}}}'
+a7_l2=$(printf '%s' "$A7OUT" | grep -c 'a7-')
+a7m '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":""}}}'
+t; assert_eq "T-2010: a legacy client (no arguments, empty arguments) and an empty query get the plain context: no note, not an error" '0 "isError":false 0 0' \
+  "$a7_l1 $a7_l1e $a7_l2 $(printf '%s' "$A7OUT" | grep -c 'a7-')"
+a7m '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"zzzqqqunmatched"}}}'
+t; assert_eq "T-2011: a query with no match: the plain context, no note, not an error" '0 false' \
+  "$(printf '%s' "$A7OUT" | grep -c 'a7-') $(printf '%s' "$A7OUT" | grep -o '"isError":[a-z]*' | sed 's/.*://')"
+
+# Discovery: the schema offers the optional query, in the legacy and the modern era; nothing is required.
+a7m '{"jsonrpc":"2.0","id":13,"method":"tools/list"}'
+a7_ctx_schema=$(printf '%s' "$A7OUT" | sed 's/.*knotlog_context//; s/knotlog_note.*//')
+t; assert_eq "T-2012: tools/list: knotlog_context offers an optional string query and requires nothing; the other two tools are still listed" '1 0 yes yes' \
+  "$(printf '%s' "$a7_ctx_schema" | grep -o '"query":{"type":"string"' | wc -l | tr -d ' ') $(printf '%s' "$a7_ctx_schema" | grep -c '"required"') $(printf '%s' "$A7OUT" | grep -q 'knotlog_search' && printf yes || printf no) $(printf '%s' "$A7OUT" | grep -q 'knotlog_note' && printf yes || printf no)"
+a7m '{"jsonrpc":"2.0","id":14,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}'
+t; assert_eq "T-2013: the modern-era tools/list carries the same optional query, with resultType complete" 'yes yes' \
+  "$(printf '%s' "$A7OUT" | grep -q '"resultType":"complete"' && printf yes || printf no) $(printf '%s' "$A7OUT" | sed 's/.*knotlog_context//; s/knotlog_note.*//' | grep -q '"query":{"type":"string"' && printf yes || printf no)"
+a7m '{"jsonrpc":"2.0","id":15,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}'
+t; assert_eq "T-2014: server/discover is unchanged: it still names tools and no query" 'yes no' \
+  "$(printf '%s' "$A7OUT" | grep -q '"tools":{}' && printf yes || printf no) $(printf '%s' "$A7OUT" | grep -q 'query' && printf yes || printf no)"
+
+# The tool is read only.
+a7_before=$(a7_tree)
+a7m '{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"manager package pnpm"}}}'
+t; assert_eq "T-2015: knotlog_context with a query changes no file of the vault (the seen file is the hook's only state)" 'same' \
+  "$([ "$a7_before" = "$(a7_tree)" ] && printf same || printf changed)"
+
+# The CLI flag: malformed arguments exit 2 and print nothing.
+a7_rcs=
+for _a7_a in '--shared-query' '--shared-query x --query y' '--shared-query x --project atlas' '--shared-query x --bridge' '--shared-query x --json Stop'; do
+  # shellcheck disable=SC2086 # the words are fixed test arguments
+  a7 context $_a7_a
+  a7_rcs="$a7_rcs $A7RC$([ -z "$A7OUT" ] && printf e)"
+done
+t; assert_eq "T-2016: --shared-query without a value, with --query, a scope flag, --bridge or Stop exits 2 with no output" ' 2e 2e 2e 2e 2e' "$a7_rcs"
+a7 context --shared-query ''
+a7_empty=$(a7_norm "$A7OUT")
+a7 context
+t; assert_eq "T-2017: an empty --shared-query is the plain context" "$(a7_norm "$A7OUT")" "$a7_empty"
+
+# Hook payloads that select nothing: synthetic turn, empty prompt, no payload, not JSON.
+a7_cnt=
+for _a7_pl in '{"session_id":"s5","prompt":"<task-notification>manager package pnpm"}' '{"session_id":"s5","prompt":""}' '' '{not json manager package pnpm'; do
+  a7h "$_a7_pl" context --json UserPromptSubmit
+  a7_cnt="$a7_cnt $A7RC:$(printf '%s' "$A7OUT" | grep -c 'a7-'):$([ "$(a7_norm "$A7OUT")" = "$A7LEG" ] && printf legacy || printf other)"
+done
+t; assert_eq "T-2018: a synthetic prompt, an empty prompt, no payload and a broken payload add no note and give the legacy output, exit 0" ' 0:0:legacy 0:0:legacy 0:0:legacy 0:0:legacy' "$a7_cnt"
+
+# No match: byte for byte the legacy output.
+a7h '{"session_id":"s6","prompt":"zzzqqqunmatched"}' context --json UserPromptSubmit
+t; assert_eq "T-2019: a prompt that matches nothing gives the legacy output" "$A7LEG" "$(a7_norm "$A7OUT")"
+
+# A selector that cannot run (no index) falls back to the legacy output without an error.
+mv "$TMP/a7v/.knotlog/index.tsv" "$TMP/a7.index.keep"
+a7h '{"session_id":"s7","prompt":"manager package pnpm"}' context --json UserPromptSubmit
+a7_noidx=$A7RC:$(a7_norm "$A7OUT")
+mv "$TMP/a7.index.keep" "$TMP/a7v/.knotlog/index.tsv"
+t; assert_eq "T-2020: no index: exit 0 and the legacy output, no note" "0:$A7LEG" "$a7_noidx"
+
+# A slow selector: the time limit kills it and the legacy output goes out; no scratch file is left.
+mkdir -p "$TMP/a7slow" "$TMP/a7tmp"
+printf '#!/bin/sh\nsleep 4\nexec "%s" "$@"\n' "$(command -v find)" > "$TMP/a7slow/find"
+chmod +x "$TMP/a7slow/find"
+A7OUT=$(cd "$TMP/a7v" && printf '%s' '{"session_id":"s8","prompt":"manager package pnpm"}' | env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en KNOTLOG_HOOK=1 KNOTLOG_CTX_QUERY_TIMEOUT=1 TMPDIR="$TMP/a7tmp" PATH="$TMP/a7slow:$PATH" sh "$ROOT/knotlog" context --json UserPromptSubmit 2>/dev/null)
+A7RC=$?
+t; assert_eq "T-2021: a selector over the time limit: exit 0, the legacy output, no note" "0:$A7LEG" "$A7RC:$(a7_norm "$A7OUT")"
+t; assert_eq "T-2022: the scratch file of the selector is removed, also after a time-out" '0' "$(ls "$TMP/a7tmp" | wc -l | tr -d ' ')"
+A7OUT=$(printf '%s\n' '{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"manager package pnpm"}}}' | (cd "$TMP/a7v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en KNOTLOG_CTX_QUERY_TIMEOUT=1 PATH="$TMP/a7slow:$PATH" sh "$ROOT/knotlog" mcp 2>/dev/null))
+t; assert_eq "T-2023: the MCP tool over the time limit returns the plain context, no note, not an error" '0 false' \
+  "$(printf '%s' "$A7OUT" | grep -c 'a7-') $(printf '%s' "$A7OUT" | grep -o '"isError":[a-z]*' | sed 's/.*://')"
+
+# The adapter files as shipped: their UserPromptSubmit command, run as the agent would run it.
+mkdir -p "$TMP/a7bin"
+printf '#!/bin/sh\nexec sh "%s/knotlog" "$@"\n' "$ROOT" > "$TMP/a7bin/knotlog"
+chmod +x "$TMP/a7bin/knotlog"
+a7_adapter() { # adapter-json session-id -> the set of notes its UserPromptSubmit hook injects
+  _a7_c=$(awk '/"UserPromptSubmit"/ { f = 1 } f && /"command": *"/ { print; exit }' "$1" | sed 's/.*"command": *"//; s/",* *$//')
+  printf '{"session_id":"%s","prompt":"manager package pnpm"}' "$2" > "$TMP/a7.payload"
+  (cd "$TMP/a7v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en PATH="$TMP/a7bin:$PATH" sh -c "$_a7_c" < "$TMP/a7.payload" 2>/dev/null | a7_set)
+}
+t; assert_eq "T-2024: the shipped Claude Code adapter's UserPromptSubmit command injects the same notes" "$A7SET" "$(a7_adapter "$ROOT/adapters/claude-code.json" claude-1)"
+t; assert_eq "T-2025: the shipped Codex adapter's UserPromptSubmit command injects the same notes" "$A7SET" "$(a7_adapter "$ROOT/adapters/codex/hooks.json" codex-1)"
+t; assert_eq "T-2026: both shipped UserPromptSubmit hooks still call plain context" '2' \
+  "$(grep -l '"KNOTLOG_HOOK=1 knotlog context --json UserPromptSubmit"' "$ROOT/adapters/claude-code.json" "$ROOT/adapters/codex/hooks.json" | wc -l | tr -d ' ')"
+# Dedupe follows the content: an edited note is offered again; a compaction lets the session have all again.
+A7CX='{"session_id":"sess-cx","prompt":"manager package pnpm"}'
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx1=$(printf '%s' "$A7OUT" | a7_set)
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx2=$(printf '%s' "$A7OUT" | a7_set)
+cp "$TMP/a7v/a7-pnpm.md" "$TMP/a7.pnpm.keep"
+printf 'One more pnpm package manager line.\n' >> "$TMP/a7v/a7-pnpm.md"
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx3=$(printf '%s' "$A7OUT" | a7_set)
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx4=$(printf '%s' "$A7OUT" | a7_set)
+t; assert_eq "T-2027: a note edited in the same session is offered again once (only that one); an unchanged note is not" "$A7SET||a7-pnpm.md |" \
+  "$a7_cx1|$a7_cx2|$a7_cx3|$a7_cx4"
+a7h '{"session_id":"sess-cx","source":"startup"}' context --json SessionStart
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx5=$(printf '%s' "$A7OUT" | a7_set)
+a7h '{"session_id":"sess-cx","source":"compact"}' context --json SessionStart
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx6=$(printf '%s' "$A7OUT" | a7_set)
+cp "$TMP/a7.pnpm.keep" "$TMP/a7v/a7-pnpm.md"
+a7h '{"session_id":"sess-two","prompt":"manager package pnpm"}' context --json UserPromptSubmit
+t; assert_eq "T-2028: SessionStart with source compact (not startup) makes this session's notes offered again; another session stays deduped" "| $A7SET| " \
+  "$a7_cx5| $a7_cx6| $(printf '%s' "$A7OUT" | a7_set)"
+
+# An unscoped vault whose matches span projects: two safe names at most, no project chosen, a question asked.
+printf -- '---\nproject: gamma\n---\nGamma pnpm package manager decision record.\n' > "$TMP/a7v/a7-gamma.md"
+a7 index
+a7_cfg ctx_query=on
+a7h '{"session_id":"sess-am","prompt":"manager package pnpm"}' context --json UserPromptSubmit
+a7_am=$A7OUT
+t; assert_eq "T-2029: matches from three projects and no ctx_query_project: the notes are all kept, the question names at most two (atlas, beta in byte order), never gamma" "yes yes no" \
+  "$(printf '%s' "$a7_am" | grep -q 'for example atlas, beta)' && printf yes || printf no) $(printf '%s' "$a7_am" | grep -q 'a7-gamma.md' && printf yes || printf no) $(printf '%s' "$a7_am" | grep -q 'beta, gamma' && printf yes || printf no)"
+a7_cfg ctx_query=on ctx_query_project=atlas
+a7h '{"session_id":"sess-am2","prompt":"manager package pnpm"}' context --json UserPromptSubmit
+a7_am2=$A7OUT
+a7_cfg ctx_query=on
+a7h '{"session_id":"sess-am3","prompt":"zzzqqqunmatched"}' context --json UserPromptSubmit
+t; assert_eq "T-2030: no question with a configured project, and none when nothing matched" "no no" \
+  "$(printf '%s' "$a7_am2" | grep -q 'Which project is meant' && printf yes || printf no) $(printf '%s' "$A7OUT" | grep -q 'Which project is meant' && printf yes || printf no)"
+rm -f "$TMP/a7v/a7-gamma.md"
+a7_cfg ctx_query=on ctx_query_project=atlas ctx_query_dedupe=on
+a7 index
+# Exercise the complete shipped SessionStart chain with the same payload.
+for a7_file in "$ROOT/adapters/claude-code.json" "$ROOT/adapters/codex/hooks.json"; do
+  a7_cfg ctx_query=on ctx_query_project=atlas ctx_query_dedupe=on
+  a7_sid="adapter-$(basename "$(dirname "$a7_file")")"
+  a7h "{\"session_id\":\"$a7_sid\",\"prompt\":\"manager package pnpm\"}" context --json UserPromptSubmit
+  a7h "{\"session_id\":\"$a7_sid\",\"prompt\":\"manager package pnpm\"}" context --json UserPromptSubmit
+  a7_before=$(printf '%s' "$A7OUT" | a7_set)
+  a7_cmd=$(awk '/"SessionStart"/ { f = 1 } f && /"command": *"/ { print; exit }' "$a7_file" | sed 's/.*"command": *"//; s/",* *$//')
+  printf '{"session_id":"%s","source":"compact"}' "$a7_sid" > "$TMP/a7.payload"
+  (cd "$TMP/a7v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en PATH="$TMP/a7bin:$PATH" sh -c "$a7_cmd" < "$TMP/a7.payload" >/dev/null 2>&1)
+  a7h "{\"session_id\":\"$a7_sid\",\"prompt\":\"manager package pnpm\"}" context --json UserPromptSubmit
+  t; assert_eq "T-2031: shipped SessionStart chain preserves compact payload ($a7_file)" "|$A7SET" "$a7_before|$(printf '%s' "$A7OUT" | a7_set)"
+done
+# ---- end A7 ----
 printf '# pass %d, fail %d, skip %d\n' "$PASS" "$FAIL" "$SKIP"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0

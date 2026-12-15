@@ -3,8 +3,8 @@
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command",
-                     "command": "KNOTLOG_HOOK=1 knotlog remember && KNOTLOG_HOOK=1 knotlog context --json SessionStart",
-                     "commandWindows": "set KNOTLOG_HOOK=1&& knotlog remember&& set KNOTLOG_HOOK=1&& knotlog context --json SessionStart",
+                     "command": "KNOTLOG_HOOK=1 knotlog hook-session-start",
+                     "commandWindows": "set KNOTLOG_HOOK=1&& knotlog hook-session-start",
                      "timeout": 10 } ] }
     ],
     "UserPromptSubmit": [

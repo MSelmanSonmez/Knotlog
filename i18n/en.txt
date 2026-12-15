@@ -46,6 +46,7 @@ err_ctx_query_opts=--project, --machine and --as-of work only with --query
 err_ctx_query_base=context --query: the context without matching notes is %s bytes but ctx_max is %s; nothing was printed (raise ctx_max, or run without --query)
 ctx_query_head=Related notes (context --query):
 ctx_query_skip=context --query: a file or folder name holds a control character; no notes were added
+ctx_query_ambig=Which project is meant? The notes above come from more than one project (for example %s); none was chosen. Ask the user which one, or set ctx_query_project.
 err_missing_arg=missing required argument
 err_unknown_flag=unknown flag: %s
 err_note_args=note takes exactly one quoted text argument

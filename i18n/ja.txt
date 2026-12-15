@@ -46,6 +46,7 @@ err_ctx_query_opts=--project、--machine、--as-of は --query と一緒にの�
 err_ctx_query_base=context --query: 一致するノートなしのコンテキストが %s バイトで、ctx_max は %s です。何も出力しませんでした (ctx_max を上げるか、--query なしで実行してください)
 ctx_query_head=関連ノート (context --query):
 ctx_query_skip=context --query: ファイル名またはフォルダ名に制御文字が含まれています。ノートは追加されませんでした
+ctx_query_ambig=どのプロジェクトですか?上のノートは複数のプロジェクトのものです (例: %s)。どれも選択していません。ユーザーに確認するか、ctx_query_project を設定してください。
 err_missing_arg=必須の引数がありません
 err_unknown_flag=不明なフラグ: %s
 err_note_args=note には引用符で囲んだテキストを 1 つだけ指定してください

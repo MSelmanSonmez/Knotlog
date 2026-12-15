@@ -46,6 +46,7 @@ err_ctx_query_opts=--project, --machine y --as-of solo funcionan con --query
 err_ctx_query_base=context --query: el contexto sin notas coincidentes ocupa %s bytes pero ctx_max es %s; no se imprimió nada (sube ctx_max o ejecuta sin --query)
 ctx_query_head=Notas relacionadas (context --query):
 ctx_query_skip=context --query: el nombre de un archivo o carpeta contiene un carácter de control; no se añadió ninguna nota
+ctx_query_ambig=¿A qué proyecto se refiere? Las notas de arriba vienen de más de un proyecto (por ejemplo %s); no se eligió ninguno. Pregunte al usuario cuál es, o defina ctx_query_project.
 err_missing_arg=falta un argumento obligatorio
 err_unknown_flag=opción desconocida: %s
 err_note_args=note admite exactamente un argumento de texto entre comillas

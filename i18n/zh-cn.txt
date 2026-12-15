@@ -46,6 +46,7 @@ err_ctx_query_opts=--project、--machine 和 --as-of 只能与 --query 一起使
 err_ctx_query_base=context --query: 不含匹配笔记的上下文为 %s 字节,而 ctx_max 为 %s;未输出任何内容(请调高 ctx_max,或不带 --query 运行)
 ctx_query_head=相关笔记 (context --query):
 ctx_query_skip=context --query: 某个文件名或文件夹名含有控制字符;未添加任何笔记
+ctx_query_ambig=指的是哪个项目?上面的笔记来自多个项目(例如 %s);未选择任何一个。请询问用户,或设置 ctx_query_project。
 err_missing_arg=缺少必需的参数
 err_unknown_flag=未知标志：%s
 err_note_args=note 只接受一个带引号的文本参数
