@@ -20,8 +20,14 @@ usage_note=  note      今日のセッションの振り返りブロックに 1 
 usage_digest=  digest    1 日分の活動 (--date YYYY-MM-DD) または期間 (--since YYYY-MM-DD [--until YYYY-MM-DD]) を要約; --dry-run, --limit N
 usage_note_thread=  note --thread  進行中スレッドのセクションに 1 行追加 (note --thread "テキスト")
 usage_note_sha=  note --sha256 | --expect-sha256 <hex>  note の書き込み先ファイルの SHA-256 を表示。または同じハッシュのままの場合だけ書き込む (終了コード 2 = 変更あり、読み直す)。どちらも --thread を取れる
-usage_pending=  pending   レビュー待ちのノートを一覧表示します (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] で1件を書き込み、--reject N で破棄します
-usage_propose=  propose   レビューで得た知見を承認待ちに入れる (propose --kind lesson|skill|fix "テキスト"、knotlog pending)
+usage_pending=  pending   レビュー待ちのノートを一覧表示します (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] [--accept-changed] で1件を書き込み (--source が変わっていれば拒否)、--reject N で破棄、--history [--project 名前] で却下済みを表示します
+usage_propose=  propose   レビューで得た知見を承認待ちに入れる (propose --kind lesson|skill|fix [--project 名前] [--source ノート.md] "テキスト"、knotlog pending)
+err_pending_project=プロジェクト名は英数字で始まり、英数字と . _ - だけを含めてください: %s
+err_propose_source=--source は保管庫内に存在する .md ファイルを指す必要があります (先頭のスラッシュや隠しフォルダは不可): %s
+err_pending_src_changed=提案 #%s: ソース %s は提案後に変更されました。読み直すか --accept-changed で承認してください
+err_pending_src_missing=提案 #%s: ソース %s が存在しないか、安全な保管庫ファイルではありません。却下するか再提案してください
+propose_similar_rejected=警告: 似た表現が以前に却下されています (提案 %s、プロジェクト %s)。そのまま待機列に入れました
+pending_history_none=却下された提案はありません
 usage_import=  import    ローカルの JSON 会話エクスポートをセッションノートに変換 (FILE, --date YYYY-MM-DD; claude [--project DIR] [--apply]: Claude Code のトランスクリプト)
 usage_plan=  plan      フロントマター付きテンプレートから <Projects>/<Project>/<Plans>/ にプロジェクト計画を作成 (--project <Project>)
 usage_card=  card      番号付きの作業カードを <Projects>/<Project>/<Cards>/NNN-<name>.md に作成 (--project <Project>, --type code|content)

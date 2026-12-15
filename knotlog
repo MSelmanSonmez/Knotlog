@@ -6181,6 +6181,12 @@ _q_remember_lock_acquire() {
   # exists() check and mkdir(2), so two callers both "won" the lock.
   _q_rla_lock=$1
   _q_rla_wait=0
+  # Re-entry: a pid file that already names this process means this process
+  # holds the lock (`pending --approve` takes it first, then the note writer
+  # asks again). Nobody else writes our pid there, so this never shares a lock.
+  if [ -r "$_q_rla_lock/pid" ] && [ "$(cat "$_q_rla_lock/pid" 2>/dev/null || true)" = "$$" ]; then
+    return 0
+  fi
   while :; do
     if mkdir "$_q_rla_lock" 2>/dev/null; then
       (set -C; printf '%s\n' "$$" > "$_q_rla_lock/pid") 2>/dev/null && return 0
@@ -7282,28 +7288,116 @@ _q_pending_add() {
   if [ -f "$_q_pa_f" ]; then
     _q_pa_id=$(awk -F"$(printf '\t')" '$2 + 0 > m { m = $2 + 0 } END { print m + 1 }' "$_q_pa_f")
   fi
-  printf 'P\t%s\t%s\t%s\t%s\t%s\n' "$_q_pa_id" "$(date '+%Y-%m-%d %H:%M')" "$1" "$_q_ad_why" "$2" >> "$_q_pa_f" ||
-    _q_die err_note_write 1 "$_q_SD/pending"
+  # Optional $3 project, $4 source path, $5 source SHA-256 become fields 7-9.
+  # Without them the line is the six-field line every older reader expects;
+  # an older reader ignores fields it does not know.
+  if [ -z "${3:-}${4:-}${5:-}" ]; then
+    printf 'P\t%s\t%s\t%s\t%s\t%s\n' "$_q_pa_id" "$(date '+%Y-%m-%d %H:%M')" "$1" "$_q_ad_why" "$2" >> "$_q_pa_f" ||
+      _q_die err_note_write 1 "$_q_SD/pending"
+  else
+    printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_q_pa_id" "$(date '+%Y-%m-%d %H:%M')" "$1" "$_q_ad_why" "$2" "${3:-}" "${4:-}" "${5:-}" >> "$_q_pa_f" ||
+      _q_die err_note_write 1 "$_q_SD/pending"
+  fi
   _q_admit_say 5 "$_q_pa_id"
+}
+
+_q_pending_token() {
+  # _q_pending_token NAME -- a plain project name (the decisions token rule).
+  case "$1" in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9._-]*) return 1 ;; esac
+  return 0
+}
+
+_q_pending_src_ok() {
+  # _q_pending_src_ok REL -- a vault-relative .md path: no leading slash, no
+  # hidden or dot component (so never the state folder), no empty component,
+  # no tab or line break.
+  _q_pso_lf=$(printf '\nx')
+  _q_pso_lf=${_q_pso_lf%x}
+  case "$1" in
+    '' | /* | .* | */.* | *//* | */*/ ) return 1 ;;
+    *"$(printf '\t')"* | *"$_q_pso_lf"* | *"$(printf '\r')"*) return 1 ;;
+    *.md) ;;
+    *) return 1 ;;
+  esac
+  ! _q_has_ctl "$1"
+}
+
+_q_pending_src_state() {
+  # _q_pending_src_state REL SHA -- leaves ok | changed | missing in
+  # $_q_ps_state. "missing" covers a path that is no longer a safe regular file
+  # of the vault; "changed" is a file whose SHA-256 differs from the one taken
+  # when the proposal was queued. The queue file is state, not trust.
+  _q_ps_state=missing
+  _q_pending_src_ok "$1" || return 0
+  _q_ps_f="$_q_v/$1"
+  [ -f "$_q_ps_f" ] || return 0
+  _q_safe_target "$_q_v" "$_q_ps_f" || return 0
+  _q_sha256 "$_q_ps_f" || _q_die err_sha_tool 1
+  _q_ps_state=changed
+  if [ "$_q_sha_hex" = "$2" ]; then _q_ps_state=ok; fi
+  return 0
+}
+
+_q_pending_similar() {
+  # _q_pending_similar PROJECT TEXT -- print the ids of proposals REJECTED in the
+  # same project whose wording is close to TEXT (word overlap, folded like
+  # distill). Another project's rejections, open and approved proposals never
+  # count. Read only.
+  _q_psm_prof=$(_q_fold_prof "$_q_v")
+  _q_psm_new=$(printf '%s\n' "$2" | sed -f "$_q_HOME/fold/$_q_psm_prof.sed" | tr 'A-Z' 'a-z')
+  [ -f "$_q_v/$_q_SD/pending" ] || return 0
+  PS_PROJECT=$1 LC_ALL=C awk -v mode=rejected -f "$_q_HOME/lib/pendsim.awk" "$_q_v/$_q_SD/pending" |
+    sed -f "$_q_HOME/fold/$_q_psm_prof.sed" | tr 'A-Z' 'a-z' |
+    PS_TEXT=$_q_psm_new LC_ALL=C awk -v mode=score -f "$_q_HOME/lib/pendsim.awk"
 }
 
 _q_cmd_propose() {
   # knotlog propose --kind lesson|skill|fix "<text>" -- the agent's answer to
   # the review ask. Always queued in .knotlog/pending (setting on or off) after
   # the admission gate; a human approves it with `knotlog pending`.
-  if [ "$#" -ne 3 ] || [ "$1" != --kind ]; then _q_die err_propose_args 2; fi
-  case "$2" in lesson | skill | fix) ;; *) _q_die err_propose_kind 2 "$2" ;; esac
-  [ -n "$3" ] || _q_die err_propose_args 2
+  # Optional, before the text: --project NAME (scopes rejection history) and
+  # --source REL (a vault note this finding came from; its SHA-256 is kept so
+  # approval can see that the source changed). The last argument is always the
+  # text, so the three-argument form `--kind K "text"` reads exactly as before.
+  _q_pr_kind=
+  _q_pr_proj=
+  _q_pr_src=
+  while [ "$#" -gt 1 ]; do
+    case "$1" in
+      --kind) _q_pr_kind=$2 ;;
+      --project) _q_pr_proj=$2 ;;
+      --source) _q_pr_src=$2 ;;
+      *) _q_die err_propose_args 2 ;;
+    esac
+    [ "$#" -ge 3 ] || _q_die err_propose_args 2
+    shift 2
+  done
+  [ "$#" -eq 1 ] && [ -n "$_q_pr_kind" ] || _q_die err_propose_args 2
+  case "$_q_pr_kind" in lesson | skill | fix) ;; *) _q_die err_propose_kind 2 "$_q_pr_kind" ;; esac
+  [ -n "$1" ] || _q_die err_propose_args 2
   _q_lf=$(printf '\nx')
   _q_lf=${_q_lf%x}
-  case "$3" in *"$_q_lf"* | *"$(printf '\r')"*) _q_die err_note_newline 2 ;; esac
-  ! _q_has_ctl "$3" || _q_die err_note_control 2
+  case "$1" in *"$_q_lf"* | *"$(printf '\r')"*) _q_die err_note_newline 2 ;; esac
+  ! _q_has_ctl "$1" || _q_die err_note_control 2
+  if [ -n "$_q_pr_proj" ]; then _q_pending_token "$_q_pr_proj" || _q_die err_pending_project 2 "$_q_pr_proj"; fi
   _q_v=$(_q_vault)
   [ -n "$_q_v" ] || _q_die err_no_vault
-  _q_admit "$3" "$2"
+  _q_pr_sha=
+  if [ -n "$_q_pr_src" ]; then
+    _q_pending_src_state "$_q_pr_src" ""
+    [ "$_q_ps_state" != missing ] || _q_die err_propose_source 2 "$_q_pr_src"
+    _q_pr_sha=$_q_sha_hex
+  fi
+  _q_admit "$1" "$_q_pr_kind"
   [ "$_q_ad_rc" -ne 4 ] || _q_admit_say 4
   [ -n "$_q_ad_why" ] || _q_ad_why=policy_review_first
-  _q_pending_add "$2" "$3"
+  # Advisory only: the proposal is queued either way.
+  _q_pr_sim=$(_q_pending_similar "$_q_pr_proj" "$1" | paste -sd, -)
+  if [ -n "$_q_pr_sim" ]; then
+    # shellcheck disable=SC2059
+    printf "$(_q_msg propose_similar_rejected)\n" "$_q_pr_sim" "${_q_pr_proj:--}" >&2
+  fi
+  _q_pending_add "$_q_pr_kind" "$1" "$_q_pr_proj" "$_q_pr_src" "$_q_pr_sha"
 }
 
 _q_pending_open() {
@@ -7376,8 +7470,19 @@ _q_cmd_pending() {
   # -- the write-approval queue. A list row is the P line without its leading "P<TAB>".
   _q_pd_to=
   _q_pd_dry=0
+  _q_pd_acc=0
+  _q_pd_hp=
   if [ "$#" -eq 0 ]; then
     _q_pd_op=list
+  elif [ "$1" = --history ]; then
+    # --history [--project NAME]: the rejected proposals, read only.
+    _q_pd_op=history
+    shift
+    if [ "$#" -gt 0 ]; then
+      { [ "$#" -eq 2 ] && [ "$1" = --project ]; } || _q_die err_pending_args 2
+      _q_pending_token "$2" || _q_die err_pending_project 2 "$2"
+      _q_pd_hp=$2
+    fi
   else
     case "$1" in --approve | --reject) ;; *) _q_die err_pending_args 2 ;; esac
     [ "$#" -ge 2 ] || _q_die err_pending_args 2
@@ -7391,6 +7496,7 @@ _q_cmd_pending() {
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --dry-run) _q_pd_dry=1 ;;
+        --accept-changed) _q_pd_acc=1 ;;
         --to)
           [ "$#" -ge 2 ] || _q_die err_pending_args 2
           case "$2" in
@@ -7407,7 +7513,7 @@ _q_cmd_pending() {
   # A decision is the user's: an agent that ran `propose` must not approve its
   # own proposal. Agent and hook markers refuse even under QUIPU_FORCE_TTY (the
   # test switch); a dry run decides nothing, so it stays open to agents.
-  if [ "$_q_pd_op" != list ] && [ "$_q_pd_dry" = 0 ]; then
+  if [ "$_q_pd_op" != list ] && [ "$_q_pd_op" != history ] && [ "$_q_pd_dry" = 0 ]; then
     if [ "${QUIPU_HOOK:-0}" = 1 ] || [ -n "${CLAUDECODE:-}" ]; then
       _q_die err_pending_human 4
     fi
@@ -7426,6 +7532,18 @@ _q_cmd_pending() {
     fi
     return 0
   fi
+  if [ "$_q_pd_op" = history ]; then
+    _q_pd_rows=
+    if [ -f "$_q_pd_f" ]; then
+      _q_pd_rows=$(PS_PROJECT=$_q_pd_hp PS_FILTER=$([ -n "$_q_pd_hp" ] && printf 1 || printf 0) LC_ALL=C awk -v mode=history -f "$_q_HOME/lib/pendsim.awk" "$_q_pd_f")
+    fi
+    if [ -z "$_q_pd_rows" ]; then
+      _q_msg pending_history_none
+    else
+      printf '%s\n' "$_q_pd_rows" | LC_ALL=C tr -d '\001-\010\013-\037\177'
+    fi
+    return 0
+  fi
   _q_pd_rec() {
     _q_pending_open "$_q_pd_f" | awk -F"$(printf '\t')" -v id="$_q_pd_id" '$2 == id { print; exit }'
   }
@@ -7438,12 +7556,17 @@ _q_cmd_pending() {
     printf "$(_q_msg pending_rejected)\n" "$_q_pd_id"
     return 0
   fi
-  # shortcut: the open check runs before the write takes the remember lock, so two
-  # concurrent approvals of one id can both write; upgrade if approvals ever run in parallel.
+  # The remember lock is taken BEFORE the open check and held until exit, so the
+  # check, the write and the A line are one step: of two parallel approvals, or
+  # an approval racing a rejection, exactly one finds the proposal open. A dry
+  # run writes nothing and takes no lock.
+  [ "$_q_pd_dry" = 1 ] || _q_pending_lock
   _q_pd_line=$(_q_pd_rec)
   [ -n "$_q_pd_line" ] || _q_die err_pending_closed 2 "$_q_pd_id"
   _q_pd_kind=$(printf '%s\n' "$_q_pd_line" | awk -F"$(printf '\t')" '{ print $4 }')
   _q_pd_text=$(printf '%s\n' "$_q_pd_line" | awk -F"$(printf '\t')" '{ print $6 }')
+  _q_pd_src=$(printf '%s\n' "$_q_pd_line" | awk -F"$(printf '\t')" '{ print $8 }')
+  _q_pd_sha=$(printf '%s\n' "$_q_pd_line" | awk -F"$(printf '\t')" '{ print $9 }')
   # The queue file is state, not trust: approval runs the refusing checks again.
   ! _q_has_ctl "$_q_pd_text" || _q_die err_note_control 2
   _q_admit "$_q_pd_text" "$_q_pd_kind"
@@ -7456,6 +7579,18 @@ _q_cmd_pending() {
     skill) _q_pd_pre='[skill candidate] ' ;;
     *) _q_die err_pending_kind 1 "$_q_pd_id" "$_q_pd_kind" ;;
   esac
+  # A source-linked proposal is approved only against the source it was made
+  # from: a file that is gone or unsafe always stops it; one that changed stops
+  # it unless --accept-changed. Dry runs refuse the same way, so they predict it.
+  _q_pd_wtext=$_q_pd_text
+  if [ -n "$_q_pd_src" ]; then
+    _q_pending_src_state "$_q_pd_src" "$_q_pd_sha"
+    [ "$_q_ps_state" != missing ] || _q_die err_pending_src_missing 2 "$_q_pd_id" "$_q_pd_src"
+    if [ "$_q_ps_state" = changed ] && [ "$_q_pd_acc" = 0 ]; then
+      _q_die err_pending_src_changed 2 "$_q_pd_id" "$_q_pd_src"
+    fi
+    _q_pd_wtext="$_q_pd_text ($(_q_msg distill_source): $_q_pd_src)"
+  fi
   # No --to: the proposal's own kind decides, as it always did. An explicit --to wins.
   _q_pd_tgt=$_q_pd_to
   if [ -z "$_q_pd_tgt" ]; then
@@ -7466,8 +7601,8 @@ _q_cmd_pending() {
   _q_nt_dry=$_q_pd_dry
   case "$_q_pd_tgt" in
     facts) _q_pending_facts "$_q_pd_id" "$_q_pd_text" "$_q_pd_dry" ;;
-    thread) _q_note_thread_write "$_q_v" "$_q_pd_text" ;;
-    *) _q_note_plain_write "$_q_v" "$_q_pd_pre$_q_pd_text" ;;
+    thread) _q_note_thread_write "$_q_v" "$_q_pd_wtext" ;;
+    *) _q_note_plain_write "$_q_v" "$_q_pd_pre$_q_pd_wtext" ;;
   esac
   [ "$_q_pd_dry" = 0 ] || return 0
   # Still under the writer's remember lock; a failed write exited above, so no A line.

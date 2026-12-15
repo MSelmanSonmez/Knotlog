@@ -20,8 +20,14 @@ usage_note=  note      añade una línea al bloque de reflexión de la sesión d
 usage_digest=  digest    resume la actividad de una fecha (--date YYYY-MM-DD) o de un rango (--since YYYY-MM-DD [--until YYYY-MM-DD]); --dry-run, --limit N
 usage_note_thread=  note --thread  añade una línea a la sección de hilos activos (note --thread "texto")
 usage_note_sha=  note --sha256 | --expect-sha256 <hex>  imprime el SHA-256 del archivo donde escribe note; o escribe solo si conserva ese hash (salida 2 = cambió, vuelve a leerlo); ambos admiten --thread
-usage_pending=  pending   lista las notas en espera de revisión (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] escribe una, --reject N la descarta
-usage_propose=  propose   pone en espera de aprobación un hallazgo de revisión (propose --kind lesson|skill|fix "texto"; knotlog pending)
+usage_pending=  pending   lista las notas en espera de revisión (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] [--accept-changed] escribe una (se rechaza si su --source cambió), --reject N la descarta, --history [--project NOMBRE] lista las rechazadas
+usage_propose=  propose   pone en espera de aprobación un hallazgo de revisión (propose --kind lesson|skill|fix [--project NOMBRE] [--source NOTA.md] "texto"; knotlog pending)
+err_pending_project=el nombre de proyecto debe empezar por letra o dígito y contener solo letras, dígitos, . _ -: %s
+err_propose_source=--source debe indicar un archivo .md existente dentro de la bóveda (sin barra inicial ni carpeta oculta): %s
+err_pending_src_changed=propuesta #%s: su fuente %s cambió desde que se propuso; léala de nuevo o apruebe con --accept-changed
+err_pending_src_missing=propuesta #%s: su fuente %s no existe o no es un archivo seguro de la bóveda; rechácela o propóngala de nuevo
+propose_similar_rejected=aviso: una redacción parecida se rechazó antes (propuesta %s, proyecto %s); se puso en espera igualmente
+pending_history_none=no hay propuestas rechazadas
 usage_import=  import    convierte una exportación JSON local de una conversación en una nota de sesión (FILE, --date YYYY-MM-DD; claude [--project DIR] [--apply]: transcripciones de Claude Code)
 usage_plan=  plan      abre un plan de proyecto en <Projects>/<Project>/<Plans>/ a partir de la plantilla con front matter (--project <Project>)
 usage_card=  card      abre una tarjeta de trabajo numerada en <Projects>/<Project>/<Cards>/NNN-<name>.md (--project <Project>, --type code|content)

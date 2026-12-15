@@ -20,8 +20,14 @@ usage_note=  note      acrescenta uma linha ao bloco de reflexão da sessão de 
 usage_digest=  digest    resume a atividade de uma data (--date YYYY-MM-DD) ou de um intervalo (--since YYYY-MM-DD [--until YYYY-MM-DD]); --dry-run, --limit N
 usage_note_thread=  note --thread  acrescenta uma linha à seção de threads ativas (note --thread "texto")
 usage_note_sha=  note --sha256 | --expect-sha256 <hex>  imprime o SHA-256 do arquivo em que note escreve; ou escreve só se ele ainda tiver esse hash (saída 2 = mudou, leia de novo); ambos aceitam --thread
-usage_pending=  pending   lista as notas aguardando revisão (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] grava uma, --reject N a descarta
-usage_propose=  propose   deixa um achado da revisão aguardando aprovação (propose --kind lesson|skill|fix "texto"; knotlog pending)
+usage_pending=  pending   lista as notas aguardando revisão (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] [--accept-changed] grava uma (recusada se o --source mudou), --reject N a descarta, --history [--project NOME] lista as rejeitadas
+usage_propose=  propose   deixa um achado da revisão aguardando aprovação (propose --kind lesson|skill|fix [--project NOME] [--source NOTA.md] "texto"; knotlog pending)
+err_pending_project=o nome do projeto deve começar com letra ou dígito e ter só letras, dígitos, . _ -: %s
+err_propose_source=--source deve indicar um arquivo .md existente dentro do cofre (sem barra inicial nem pasta oculta): %s
+err_pending_src_changed=proposta #%s: a fonte %s mudou desde que foi proposta; leia de novo ou aprove com --accept-changed
+err_pending_src_missing=proposta #%s: a fonte %s não existe ou não é um arquivo seguro do cofre; rejeite ou proponha de novo
+propose_similar_rejected=aviso: uma redação parecida já foi rejeitada (proposta %s, projeto %s); colocada na fila mesmo assim
+pending_history_none=nenhuma proposta rejeitada
 usage_import=  import    converte uma exportação local de conversa em JSON em uma nota de sessão (FILE, --date YYYY-MM-DD; claude [--project DIR] [--apply]: transcrições do Claude Code)
 usage_plan=  plan      abre um plano de projeto em <Projects>/<Project>/<Plans>/ a partir do modelo com front matter (--project <Project>)
 usage_card=  card      abre um cartão de trabalho numerado em <Projects>/<Project>/<Cards>/NNN-<name>.md (--project <Project>, --type code|content)

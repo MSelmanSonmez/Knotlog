@@ -20,8 +20,14 @@ usage_note=  note      bugünün oturum yansıma bloğuna tek satır ekle (note 
 usage_digest=  digest    tek bir tarihin etkinliklerini özetle (--date YYYY-MM-DD) ya da aralık (--since YYYY-MM-DD [--until YYYY-MM-DD]); --dry-run, --limit N
 usage_note_thread=  note --thread  açık konular bölümüne tek satır ekle (note --thread "metin")
 usage_note_sha=  note --sha256 | --expect-sha256 <hex>  note'un yazdığı dosyanın SHA-256 özetini bas; ya da dosya hâlâ bu özetteyse yaz (çıkış 2 = değişmiş, yeniden oku); ikisi de --thread alır
-usage_pending=  pending   onay bekleyen notları listeler (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] birini yazar, --reject N düşürür
-usage_propose=  propose   inceleme bulgusunu onaya sıraya koyar (propose --kind lesson|skill|fix "metin"; knotlog pending)
+usage_pending=  pending   onay bekleyen notları listeler (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] [--accept-changed] birini yazar (--source değiştiyse reddeder), --reject N düşürür, --history [--project AD] reddedilenleri listeler
+usage_propose=  propose   inceleme bulgusunu onaya sıraya koyar (propose --kind lesson|skill|fix [--project AD] [--source NOT.md] "metin"; knotlog pending)
+err_pending_project=proje adı harf veya rakamla başlamalı, yalnız harf, rakam, . _ - içermeli: %s
+err_propose_source=--source kasanın içinde var olan bir .md dosyasını göstermeli (baştaki eğik çizgi ve gizli klasör yok): %s
+err_pending_src_changed=öneri #%s: kaynağı %s önerildiğinden beri değişti; yeniden okuyun ya da --accept-changed ile onaylayın
+err_pending_src_missing=öneri #%s: kaynağı %s yok ya da güvenli bir kasa dosyası değil; reddedin ya da yeniden önerin
+propose_similar_rejected=uyarı: benzer ifade daha önce reddedildi (öneri %s, proje %s); yine de sıraya alındı
+pending_history_none=reddedilmiş öneri yok
 usage_import=  import    yerel JSON sohbet dışa aktarımını oturum notuna çevir (DOSYA, --date YYYY-MM-DD; claude [--project DİZİN] [--apply]: Claude Code dökümleri)
 usage_plan=  plan      proje planını <Projeler>/<Proje>/<Planlar>/ altında frontmatter'lı şablonla açar (--project <Proje>)
 usage_card=  card      iş kartını <Projeler>/<Proje>/<Kartlar>/NNN-<ad>.md olarak numaralı açar (--project <Proje>, --type code|content)

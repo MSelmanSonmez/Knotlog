@@ -15842,6 +15842,178 @@ t; assert_eq "T-1701: that reply is the result of request id 1 (protocolVersion,
 t; assert_eq "T-1702: after stdin closes the server exits 0 with exactly one balanced JSON-RPC line and an empty stderr" '0 1 yes 0' \
   "$mo_rc $(wc -l < "$MO/out" | tr -d ' ') $(mc86_lines_ok "$MO/out") $(wc -c < "$MO/err" | tr -d ' ')"
 # ---- end mcp open stdin ----
+# ---- A5: source-linked proposals, scoped rejection history, race-free approval (T-1800..) ----
+# Depends on: mkvault, t, ok/skip, assert_eq, memfmt, $TMP, $ROOT, $TAB.
+pa5() { # args... -> $PA5RC, output (stdout+stderr) in $PA5OUT
+  PA5OUT=$(cd "$TMP/pa5v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" "$@" </dev/null 2>&1)
+  PA5RC=$?
+}
+pa5_last() { awk -F"$TAB" '$1=="P"{i=$2} END{print i}' "$TMP/pa5v/.knotlog/pending"; }
+pa5_nf() { awk -F"$TAB" -v i="$1" '$1=="P" && $2==i{print NF}' "$TMP/pa5v/.knotlog/pending"; }
+pa5_closed() { awk -F"$TAB" -v i="$1" '($1=="A"||$1=="R")&&$2==i{n++} END{print n+0}' "$TMP/pa5v/.knotlog/pending"; }
+pa5_texts() { cat "$TMP/pa5v/$pa5_sess"/*.md 2>/dev/null | grep -cF -- "$1"; }
+# The reader as it was before A5, byte for byte: what an older knotlog does with the file.
+pa5_old_open() {
+  [ -f "$1" ] || return 0
+  awk -F"$TAB" '
+    $1 == "P" { n++; id[n] = $2; ln[n] = $0 }
+    $1 == "A" || $1 == "R" { done[$2] = 1 }
+    END { for (i = 1; i <= n; i++) if (!(id[i] in done)) print ln[i] }' "$1"
+}
+mkvault pa5v
+printf 'lang=en\nlayout=en\n' > "$TMP/pa5v/.knotlog/config"
+pa5_sess=$(awk -F"$TAB" '$1=="sessions"{print $2;exit}' "$ROOT/layout/en.txt")
+mkdir -p "$TMP/pa5v/Notes"
+printf 'first line\n' > "$TMP/pa5v/Notes/src.md"
+PA5F="$TMP/pa5v/.knotlog/pending"
+pa5_sw=$(mi18n en distill_source)
+
+# The old three-argument form is unchanged: a six-field line, no project, no source.
+pa5 propose --kind lesson "Plain old proposal one"
+pa5_id1=$(pa5_last)
+t; assert_eq "T-1800: propose --kind K text still queues a six-field P line (exit 5)" '5 6' "$PA5RC $(pa5_nf "$pa5_id1")"
+
+if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || command -v openssl >/dev/null 2>&1; then
+  pa5 propose --kind lesson --project alpha --source Notes/src.md "Linter proposal two from a source"
+  pa5_id2=$(pa5_last)
+  pa5_row=$(awk -F"$TAB" -v i="$pa5_id2" '$1=="P" && $2==i{print $7 "|" $8 "|" length($9)}' "$PA5F")
+  t; assert_eq "T-1801: --project and --source add fields 7-9 (project, path, 64-hex SHA-256)" '5 9 alpha|Notes/src.md|64' "$PA5RC $(pa5_nf "$pa5_id2") $pa5_row"
+
+  # Old reader compatibility: the pre-A5 reader sees the same open ids, kinds and text.
+  pa5_old=$(pa5_old_open "$PA5F" | awk -F"$TAB" '{print $2 ":" $4 ":" $6}' | tr '\n' ' ')
+  pa5 pending
+  pa5_new=$(printf '%s\n' "$PA5OUT" | awk -F"$TAB" '{print $1 ":" $3 ":" $5}' | tr '\n' ' ')
+  t; assert_eq "T-1802: the pre-A5 reader reads a file with nine-field lines: same ids, kinds and texts as the new list" "$pa5_new" "$pa5_old"
+  t; assert_eq "T-1802: that old-reader view holds both proposals, the nine-field one by its original six fields" "$pa5_id1:lesson:Plain old proposal one $pa5_id2:lesson:Linter proposal two from a source " "$pa5_old"
+
+  # A file written entirely by an older knotlog is read by the new one: approve works, no source, no suffix.
+  mkvault pa5old
+  printf 'lang=en\nlayout=en\n' > "$TMP/pa5old/.knotlog/config"
+  printf 'P\t1\t2026-01-01 10:00\tlesson\tpolicy_review_first\tOld format lesson\nP\t2\t2026-01-01 10:01\tfix\tpolicy_review_first\tOld format dropped\nR\t2\t2026-01-01 10:02\n' > "$TMP/pa5old/.knotlog/pending"
+  PA5OLD=$(cd "$TMP/pa5old" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" pending --approve 1 </dev/null 2>&1); PA5OLDRC=$?
+  t; assert_eq "T-1803: an old six-field file is approved by the new code, the line has no source suffix, and an old R line stays closed" '0 1 0 1' \
+    "$PA5OLDRC $(cat "$TMP/pa5old"/*/*.md 2>/dev/null | grep -cF -- '[lesson] Old format lesson') $(cat "$TMP/pa5old"/*/*.md 2>/dev/null | grep -cF -- "($pa5_sw:") $(awk -F"$TAB" '$1=="A"&&$2==1{n++} END{print n+0}' "$TMP/pa5old/.knotlog/pending")"
+
+  # Source unchanged: approved, and the written line names its source.
+  pa5 pending --approve "$pa5_id2"
+  t; assert_eq "T-1804: an unchanged source is approved; the note line carries (source: path); one A line closes it" '0 1 1' \
+    "$PA5RC $(pa5_texts "[lesson] Linter proposal two from a source ($pa5_sw: Notes/src.md)") $(pa5_closed "$pa5_id2")"
+
+  # Source changed after the proposal.
+  pa5 propose --kind lesson --project alpha --source Notes/src.md "Changed source proposal three"
+  pa5_id3=$(pa5_last)
+  printf 'second line\n' >> "$TMP/pa5v/Notes/src.md"
+  pa5 pending --approve "$pa5_id3" --dry-run
+  t; assert_eq "T-1805: --dry-run on a changed source exits 2 with the changed message and writes nothing" '2 yes 0' \
+    "$PA5RC $(printf '%s\n' "$PA5OUT" | grep -qxF -- "$(memfmt en err_pending_src_changed "$pa5_id3" Notes/src.md)" && printf yes || printf no) $(pa5_texts 'Changed source proposal three')"
+  pa5 pending --approve "$pa5_id3"
+  t; assert_eq "T-1806: approving a changed source exits 2, writes no note line and no A line, the proposal stays open" '2 0 0' \
+    "$PA5RC $(pa5_texts 'Changed source proposal three') $(pa5_closed "$pa5_id3")"
+  pa5 pending --approve "$pa5_id3" --accept-changed
+  t; assert_eq "T-1807: --accept-changed approves a changed source once" '0 1 1' \
+    "$PA5RC $(pa5_texts "Changed source proposal three ($pa5_sw: Notes/src.md)") $(pa5_closed "$pa5_id3")"
+
+  # Source gone: refused even with --accept-changed.
+  pa5 propose --kind lesson --project alpha --source Notes/src.md "Always run the linter before committing every code change"
+  pa5_id4=$(pa5_last)
+  mv "$TMP/pa5v/Notes/src.md" "$TMP/pa5v/Notes/src.gone"
+  pa5 pending --approve "$pa5_id4" --accept-changed
+  t; assert_eq "T-1808: a missing source exits 2 with the missing message, even with --accept-changed" '2 yes 0' \
+    "$PA5RC $(printf '%s\n' "$PA5OUT" | grep -qxF -- "$(memfmt en err_pending_src_missing "$pa5_id4" Notes/src.md)" && printf yes || printf no) $(pa5_closed "$pa5_id4")"
+  mv "$TMP/pa5v/Notes/src.gone" "$TMP/pa5v/Notes/src.md"
+
+  # A source the queue file names outside the vault or in the state folder is "missing", never read.
+  printf 'P\t90\t2026-01-01 10:00\tlesson\tpolicy_review_first\tHand edited proposal\t\t../outside.md\t%s\nP\t91\t2026-01-01 10:00\tlesson\tpolicy_review_first\tState folder proposal\t\t.knotlog/config\t%s\n' "0000" "0000" >> "$PA5F"
+  pa5 pending --approve 90
+  pa5_r90=$PA5RC
+  pa5 pending --approve 91
+  t; assert_eq "T-1809: a hand-edited source path (.. or the state folder) is refused as missing, nothing is written" '2 2 0' \
+    "$pa5_r90 $PA5RC $(pa5_texts 'Hand edited proposal')"
+  pa5 pending --reject 90; pa5 pending --reject 91
+
+  pa5 propose --kind lesson --source ../x.md "Bad source path"
+  pa5_a=$PA5RC
+  pa5 propose --kind lesson --source Notes/nope.md "Absent source"
+  pa5_b=$PA5RC
+  pa5 propose --kind lesson --source .knotlog/config "State source"
+  t; assert_eq "T-1810: propose --source rejects .., a missing file and the state folder with exit 2" '2 2 2' "$pa5_a $pa5_b $PA5RC"
+else
+  t; skip "T-1801..T-1810: source-linked proposals" "no sha256sum, shasum or openssl"
+fi
+
+# Rejection history is scoped to the project and only similar wording warns.
+pa5 propose --kind lesson --project alpha "Always run the linter before committing every code change"
+pa5_ra=$(pa5_last)
+pa5 pending --reject "$pa5_ra"
+pa5 propose --kind lesson --project alpha "Always run the linter before committing code changes"
+pa5_w_same=$(printf '%s\n' "$PA5OUT" | grep -cxF -- "$(memfmt en propose_similar_rejected "$pa5_ra" alpha)")
+pa5_s_same=$PA5RC
+pa5 propose --kind lesson --project beta "Always run the linter before committing code changes"
+pa5_w_other=$(printf '%s\n' "$PA5OUT" | grep -c 'similar wording')
+pa5 propose --kind lesson --project alpha "Rotate the staging database credentials monthly"
+pa5_w_diff=$(printf '%s\n' "$PA5OUT" | grep -c 'similar wording')
+pa5 propose --kind lesson "Always run the linter before committing code changes"
+pa5_w_none=$(printf '%s\n' "$PA5OUT" | grep -c 'similar wording')
+t; assert_eq "T-1811: similar wording rejected in the same project warns once and is still queued (exit 5)" '1 5' "$pa5_w_same $pa5_s_same"
+t; assert_eq "T-1812: the same wording in another project, different wording, and the project-less bucket do not warn" '0 0 0' "$pa5_w_other $pa5_w_diff $pa5_w_none"
+# An open or approved similar proposal is not a rejection.
+pa5 propose --kind lesson --project alpha "Always run the linter before committing code changes please"
+t; assert_eq "T-1813: only the rejected id is named; the open similar proposals are not" '1' \
+  "$(printf '%s\n' "$PA5OUT" | grep -cxF -- "$(memfmt en propose_similar_rejected "$pa5_ra" alpha)")"
+pa5 propose --kind lesson --project "bad name" "Text"
+pa5_badp=$PA5RC
+t; assert_eq "T-1814: a project name with a space exits 2 and queues nothing" '2' "$pa5_badp"
+
+pa5 pending --history --project alpha
+pa5_h_alpha=$(printf '%s\n' "$PA5OUT" | awk -F"$TAB" '{print $1}' | tr '\n' ' ')
+pa5 pending --history --project beta
+pa5_h_beta=$PA5OUT
+pa5 pending --history
+pa5_h_all=$(printf '%s\n' "$PA5OUT" | awk -F"$TAB" '{print $1}' | tr '\n' ' ')
+t; assert_eq "T-1815: --history --project lists only that project's rejected proposals (id, time, project, kind, text)" "$pa5_ra " "$pa5_h_alpha"
+t; assert_eq "T-1815: --history of a project with no rejections says so; --history without a project lists the rejected of every project" "$(memfmt en pending_history_none) yes" \
+  "$pa5_h_beta $(printf '%s\n' "$pa5_h_all" | grep -qF "$pa5_ra" && printf yes || printf no)"
+pa5_before=$(cksum < "$PA5F")
+PA5HM=$(cd "$TMP/pa5v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en CLAUDECODE=1 sh "$ROOT/knotlog" pending --history --project alpha </dev/null 2>&1); PA5HMRC=$?
+t; assert_eq "T-1816: --history writes nothing, and runs under the agent marker too (it decides nothing)" '0 yes' \
+  "$PA5HMRC $([ "$pa5_before" = "$(cksum < "$PA5F")" ] && printf yes || printf no)"
+
+# Parallel approvals of one id: one writer, the others see it closed; one note line, one A line.
+pa5 propose --kind lesson "Parallel approval wording unique alpha"
+pa5_p=$(pa5_last)
+rm -f "$TMP"/pa5.par.*
+for pa5_n in 1 2 3 4; do
+  (cd "$TMP/pa5v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" pending --approve "$pa5_p" </dev/null >"$TMP/pa5.par.$pa5_n.out" 2>&1; echo $? > "$TMP/pa5.par.$pa5_n.rc") &
+done
+wait
+pa5_rcs=$(cat "$TMP"/pa5.par.*.rc | sort | tr '\n' ' ')
+t; assert_eq "T-1817: four parallel approvals of one id: one succeeds, three exit 2 (closed)" '0 2 2 2 ' "$pa5_rcs"
+t; assert_eq "T-1818: ... the note holds the line exactly once and the id has exactly one A line" '1 1' "$(pa5_texts 'Parallel approval wording unique alpha') $(pa5_closed "$pa5_p")"
+
+# Approval racing a rejection: exactly one of them wins, and the files agree with the winner.
+pa5_res=
+for pa5_r in 1 2 3 4 5 6; do
+  pa5 propose --kind lesson "Race round $pa5_r wording unique beta$pa5_r"
+  pa5_i=$(pa5_last)
+  rm -f "$TMP"/pa5.race.*
+  (cd "$TMP/pa5v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" pending --approve "$pa5_i" </dev/null >/dev/null 2>&1; echo $? > "$TMP/pa5.race.a") &
+  (cd "$TMP/pa5v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" pending --reject "$pa5_i" </dev/null >/dev/null 2>&1; echo $? > "$TMP/pa5.race.r") &
+  wait
+  pa5_ra_rc=$(cat "$TMP/pa5.race.a"); pa5_rr_rc=$(cat "$TMP/pa5.race.r")
+  pa5_wrote=$(pa5_texts "Race round $pa5_r wording unique beta$pa5_r")
+  pa5_nA=$(awk -F"$TAB" -v i="$pa5_i" '$1=="A"&&$2==i{n++} END{print n+0}' "$PA5F")
+  pa5_nR=$(awk -F"$TAB" -v i="$pa5_i" '$1=="R"&&$2==i{n++} END{print n+0}' "$PA5F")
+  if [ "$((pa5_ra_rc + pa5_rr_rc))" -eq 2 ] && [ "$((pa5_nA + pa5_nR))" -eq 1 ] && [ "$pa5_wrote" -eq "$pa5_nA" ]; then
+    pa5_res="$pa5_res ok"
+  else
+    pa5_res="$pa5_res FAIL(a=$pa5_ra_rc r=$pa5_rr_rc A=$pa5_nA R=$pa5_nR wrote=$pa5_wrote)"
+  fi
+done
+t; assert_eq "T-1819: six approve/reject races: one exit 0 and one exit 2, one closing line, and the note holds the text only if the A line won" ' ok ok ok ok ok ok' "$pa5_res"
+pa5_stale=0
+[ ! -d "$TMP/pa5v/.knotlog/remember.lock" ] || pa5_stale=1
+t; assert_eq "T-1820: no remember lock is left behind after the races" '0' "$pa5_stale"
+# ---- end A5 ----
 printf '# pass %d, fail %d, skip %d\n' "$PASS" "$FAIL" "$SKIP"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0

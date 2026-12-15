@@ -20,8 +20,14 @@ usage_note=  note      add one line to today's session reflection block (note "t
 usage_digest=  digest    summarize one date's activity (--date YYYY-MM-DD) or a range (--since YYYY-MM-DD [--until YYYY-MM-DD]); --dry-run, --limit N
 usage_note_thread=  note --thread  add one line to the active threads section (note --thread "text")
 usage_note_sha=  note --sha256 | --expect-sha256 <hex>  print the SHA-256 of the file note writes to; or write only if it still has that hash (exit 2 = changed, read it again); both take --thread
-usage_pending=  pending   list notes waiting for review (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] writes one, --reject N drops it
-usage_propose=  propose   queue a review finding for approval (propose --kind lesson|skill|fix "text"; knotlog pending)
+usage_pending=  pending   list notes waiting for review (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] [--accept-changed] writes one (refused when its --source changed), --reject N drops it, --history [--project NAME] lists the rejected ones
+usage_propose=  propose   queue a review finding for approval (propose --kind lesson|skill|fix [--project NAME] [--source NOTE.md] "text"; knotlog pending)
+err_pending_project=project name must start with a letter or digit and hold only letters, digits, . _ -: %s
+err_propose_source=--source must name an existing .md file inside the vault (no leading slash, no hidden folder): %s
+err_pending_src_changed=proposal #%s: its source %s changed since it was proposed; read it again, or approve with --accept-changed
+err_pending_src_missing=proposal #%s: its source %s is missing or not a safe vault file; reject it or propose it again
+propose_similar_rejected=warning: similar wording was rejected before (proposal %s, project %s); queued anyway
+pending_history_none=no rejected proposals
 usage_import=  import    convert a local JSON conversation export into a session note (FILE, --date YYYY-MM-DD; claude [--project DIR] [--apply]: Claude Code transcripts)
 usage_plan=  plan      open a project plan under <Projects>/<Project>/<Plans>/ from the front-matter template (--project <Project>)
 usage_card=  card      open a numbered work card under <Projects>/<Project>/<Cards>/NNN-<name>.md (--project <Project>, --type code|content)
