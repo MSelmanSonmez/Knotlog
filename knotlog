@@ -6149,8 +6149,7 @@ _q_ctx_query_find() {
     _q_qf_scan=$(printf '%s\n' "$_q_qf_files" | Q_PRIVATE_DIR=$_q_priv_dir KL_Q_ASOF=$_q_qy_d KL_Q_PROJECT=$_q_qy_p KL_Q_MACHINE=$_q_qy_m LC_ALL=C awk -v mode=scan -f "$_q_HOME/lib/query.awk") || exit $?
     _q_qf_s=
     _q_qf_r=
-    case "$_q_qf_scan" in
-      *"E$_q_qf_tab"*)
+    if [ "${_q_qf_scan#*"E$_q_qf_tab"}" != "$_q_qf_scan" ]; then
         if _q_qf_s=$(printf '%s\n' "$_q_qf_files" | KL_DEC_ASOF=$_q_qy_d KL_DEC_PROJECT=$_q_qy_p KL_DEC_MACHINE=$_q_qy_m KL_DEC_REVIEW=0 LC_ALL=C awk -f "$_q_HOME/lib/decisions.awk") &&
           _q_qf_r=$(printf '%s\n' "$_q_qf_files" | KL_DEC_ASOF=$_q_qy_d KL_DEC_PROJECT=$_q_qy_p KL_DEC_MACHINE=$_q_qy_m KL_DEC_REVIEW=1 LC_ALL=C awk -f "$_q_HOME/lib/decisions.awk"); then
           :
@@ -6159,8 +6158,7 @@ _q_ctx_query_find() {
           _q_qf_s=
           _q_qf_r=
         fi
-        ;;
-    esac
+    fi
     _q_qf_elig=$(
       {
         printf '%s\n' "$_q_qf_scan"

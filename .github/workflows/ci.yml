@@ -26,7 +26,9 @@ jobs:
             Windows) choco install shellcheck -y ;;
           esac
       - name: Run tests
-        run: sh tests/run.sh
+        run: |
+          sh -n knotlog
+          sh tests/run.sh
       - name: Synthetic regression probes
         run: |
           temp_root=$(cd "$RUNNER_TEMP" && pwd -P)
@@ -59,6 +61,11 @@ jobs:
           grep -q '^TAB=' "$RUNNER_TEMP/part.header" || { echo "marker missing: TAB="; exit 1; }
           cat "$RUNNER_TEMP/part.header" >> "$out"
           grep '^mkvault() ' tests/run.sh >> "$out" || { echo "marker missing: mkvault()"; exit 1; }
+          for helper in mi18n mtr memfmt men; do
+            sed -n "/^$helper() /,/^}/p" tests/run.sh > "$RUNNER_TEMP/part.$helper"
+            [ -s "$RUNNER_TEMP/part.$helper" ] || { echo "marker missing: $helper"; exit 1; }
+            cat "$RUNNER_TEMP/part.$helper" >> "$out"
+          done
           part ag84 '^ag84_balanced() ' '^}$'
           echo '}' >> "$out"
           part core '^# ---- knotlog mcp: stdio server core (T-860' '^# Rename completeness'
