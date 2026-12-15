@@ -614,7 +614,7 @@ t; assert_eq "doctor: layout line shows plain" 'yes' "$(awk -F"$TAB" '$2=="layou
 ODH="$TMP/OneDrive-home"
 mkdir -p "$ODH"
 cp "$ROOT/knotlog" "$ODH/"
-cp -r "$ROOT/lib" "$ROOT/i18n" "$ROOT/fold" "$ROOT/layout" "$ROOT/persona" "$ODH/"
+cp -R "$ROOT/lib" "$ROOT/i18n" "$ROOT/fold" "$ROOT/layout" "$ROOT/persona" "$ODH/"
 mkdir -p "$TMP/odwork"
 t; OUT=$( (cd "$TMP/odwork" && sh "$ODH/knotlog" doctor) 2>&1 )
 assert_eq "doctor: OneDrive install path warns with no vault" 'yes' \
@@ -5098,7 +5098,7 @@ t; assert_eq "vault-local repair-hooks rewrites all Quipu hooks idempotently" 'y
 DIRNAME_HOME="$TMP/checkout-parent/quipu"
 mkdir -p "$DIRNAME_HOME"
 for _dirname_asset in knotlog repair-hooks repair-hooks.ps1 adapters fold hooks i18n icon layout lib persona templates; do
-  cp -r "$ROOT/$_dirname_asset" "$DIRNAME_HOME/$_dirname_asset"
+  cp -R "$ROOT/$_dirname_asset" "$DIRNAME_HOME/$_dirname_asset"
 done
 chmod +x "$DIRNAME_HOME/knotlog" "$DIRNAME_HOME/repair-hooks"
 DIRNAME_PARENT="$TMP/dirname-install-parent"
@@ -5173,7 +5173,7 @@ esac
 BADREPAIR_HOME="$TMP/checkout-no-quipu-script"
 mkdir -p "$BADREPAIR_HOME"
 for _badrepair_asset in repair-hooks repair-hooks.ps1 adapters fold hooks i18n icon layout lib persona templates; do
-  cp -r "$ROOT/$_badrepair_asset" "$BADREPAIR_HOME/$_badrepair_asset"
+  cp -R "$ROOT/$_badrepair_asset" "$BADREPAIR_HOME/$_badrepair_asset"
 done
 chmod +x "$BADREPAIR_HOME/repair-hooks"
 BADREPAIR_PARENT="$TMP/badrepair-parent"
@@ -5210,7 +5210,7 @@ t; assert_eq "install: repair-hooks failure surfaces the real reason, not a fixe
 METAFAIL_HOME="$TMP/checkout-broken-metadata-awk"
 mkdir -p "$METAFAIL_HOME"
 for _metafail_asset in knotlog repair-hooks repair-hooks.ps1 adapters fold hooks i18n icon layout lib persona templates; do
-  cp -r "$ROOT/$_metafail_asset" "$METAFAIL_HOME/$_metafail_asset"
+  cp -R "$ROOT/$_metafail_asset" "$METAFAIL_HOME/$_metafail_asset"
 done
 chmod +x "$METAFAIL_HOME/knotlog" "$METAFAIL_HOME/repair-hooks"
 # Readable and syntactically fine, so every preflight [-r] check passes;
@@ -9194,8 +9194,8 @@ t; assert_eq "T-511: 2.9.0 vs 1.1.1 correctly stays noop (older release)" 'yes' 
 # itself can stay $ROOT/knotlog.
 TARBALLHOME="$TMP/tarballhome"
 mkdir -p "$TARBALLHOME"
-cp -r "$ROOT/lib" "$TARBALLHOME/lib"
-cp -r "$ROOT/i18n" "$TARBALLHOME/i18n"
+cp -R "$ROOT/lib" "$TARBALLHOME/lib"
+cp -R "$ROOT/i18n" "$TARBALLHOME/i18n"
 t; assert_eq "T-512 setup: the scratch checkout has no .git" 'no' \
   "$([ -d "$TARBALLHOME/.git" ] && printf yes || printf no)"
 t; UPD512=$(QUIPU_LANG=en QUIPU_HOME="$TARBALLHOME" \
@@ -9259,7 +9259,7 @@ t; assert_eq "T-516: stray positional argument is named in the error" 'yes' \
 # fail on a missing shipped file unrelated to what a given test checks.
 _q_seed_checkout() {
   mkdir -p "$1"
-  cp -r "$ROOT/fold" "$ROOT/i18n" "$ROOT/layout" "$ROOT/lib" "$ROOT/persona" \
+  cp -R "$ROOT/fold" "$ROOT/i18n" "$ROOT/layout" "$ROOT/lib" "$ROOT/persona" \
     "$ROOT/templates" "$ROOT/tone" "$ROOT/icon" "$1/"
   cp "$ROOT/repair-hooks" "$ROOT/repair-hooks.ps1" "$1/"
   sed "s/^_q_version=.*\$/_q_version=$2/" "$ROOT/knotlog" > "$1/knotlog"
@@ -10163,7 +10163,7 @@ HXM="$TMP/hx-mid/Quipu"
 _q_seed_checkout "$HXM" 2.7.3
 rm -f "$HXM/lib/block.awk"
 printf 'stale\n' > "$HXM/lib/only-in-the-old-install.awk"
-cp -r "$HXM" "$TMP/hx-mid-snapshot"
+cp -R "$HXM" "$TMP/hx-mid-snapshot"
 t; QUIPU_LANG=en QUIPU_HOME="$HXM" QUIPU_RELEASE_API_URL="$FIXURL/release-newer.json" \
   QUIPU_UPDATE_TARBALL_URL="$UPDTARURL/update-new.tar.gz" \
   sh "$ROOT/knotlog" update --apply >/dev/null 2>&1; RC668=$?
@@ -10198,7 +10198,7 @@ printf '# local edit\n' >> "$HXE/knotlog"
 printf '# local edit\n' >> "$HXE/lib/index.awk"
 mkdir -p "$HXE/mine"
 printf 'my own file\n' > "$HXE/mine/notes.txt"
-cp -r "$HXE" "$TMP/hx-edit-snapshot"
+cp -R "$HXE" "$TMP/hx-edit-snapshot"
 t; QUIPU_LANG=en QUIPU_HOME="$HXE" QUIPU_RELEASE_API_URL="$FIXURL/release-newer.json" \
   QUIPU_UPDATE_TARBALL_URL="$UPDTARURL/update-new.tar.gz" \
   sh "$ROOT/knotlog" update --apply >/dev/null 2>&1; RC670=$?
@@ -10693,10 +10693,10 @@ rot_apply() { # $1 = checkout, $2 = target version
 RH="$ROT/home/Quipu"
 _q_seed_checkout "$RH" 2.7.3
 printf 'edit-a\n' >> "$RH/i18n/en.txt"
-cp -r "$RH" "$ROT/snap-a"
+cp -R "$RH" "$ROT/snap-a"
 rot_apply "$RH" 2.8.0
 printf 'edit-b\n' >> "$RH/i18n/en.txt"
-cp -r "$RH" "$ROT/snap-b"
+cp -R "$RH" "$ROT/snap-b"
 rot_apply "$RH" 2.9.0
 t; assert_eq "T-702: second --apply: .knotlog-previous is the tree before it, byte for byte" 'yes' \
   "$(diff -r "$ROT/snap-b" "$RH.knotlog-previous" >/dev/null 2>&1 && printf yes || printf no)"
@@ -10849,7 +10849,7 @@ echo 'tracked' > "$TMP/tbase/tracked.md"
 (cd "$TMP/tbase" && git add -A && GIT_COMMITTER_DATE="@$OLD_INIT" GIT_AUTHOR_DATE="@$OLD_INIT" git commit -m "init" --quiet)
 
 # (a) not taze -> sessiz
-cp -r "$TMP/tbase" "$TMP/t713"
+cp -R "$TMP/tbase" "$TMP/t713"
 touch "$TMP/t713/700-Sessions/$D_TODAY.md"
 t; OUT_713=$(QUIPU_VAULT="$TMP/t713" sh "$ROOT/knotlog" context --json UserPromptSubmit)
 assert_eq "T-713 (a): fresh note -> UserPromptSubmit has no checkpoint due" 'no' \
@@ -10858,7 +10858,7 @@ t; OUT_713_STOP=$(printf '{}' | QUIPU_VAULT="$TMP/t713" sh "$ROOT/knotlog" conte
 assert_eq "T-713 (a): fresh note -> Stop outputs nothing" '' "$OUT_713_STOP"
 
 # (b) not eski, iş yok -> sessiz
-cp -r "$TMP/tbase" "$TMP/t714"
+cp -R "$TMP/tbase" "$TMP/t714"
 touch_at "$OLD_NOTE" "$TMP/t714/700-Sessions/$D_TODAY.md"
 t; OUT_714=$(QUIPU_VAULT="$TMP/t714" sh "$ROOT/knotlog" context --json UserPromptSubmit)
 assert_eq "T-714 (b): old note, no new work -> UserPromptSubmit silent" 'no' \
@@ -10867,7 +10867,7 @@ t; OUT_714_STOP=$(printf '{}' | QUIPU_VAULT="$TMP/t714" sh "$ROOT/knotlog" conte
 assert_eq "T-714 (b): old note, no new work -> Stop silent" '' "$OUT_714_STOP"
 
 # (c) not eski + nottan yeni commit -> UserPromptSubmit metni var, Stop decision:block
-cp -r "$TMP/tbase" "$TMP/t715"
+cp -R "$TMP/tbase" "$TMP/t715"
 touch_at "$OLD_NOTE" "$TMP/t715/700-Sessions/$D_TODAY.md"
 echo 'new work' > "$TMP/t715/work.md"
 (cd "$TMP/t715" && git add work.md && git commit -m "new work" --quiet)
@@ -10881,7 +10881,7 @@ assert_eq "T-715 (c): old note + newer commit -> Stop blocks" 'yes' \
   "$(printf '%s\n' "$OUT_715_STOP" | grep -qF '"decision":"block"' && printf yes || printf no)"
 
 # (d) not eski + nottan yeni değişmiş izlenen dosya -> aynı
-cp -r "$TMP/tbase" "$TMP/t716"
+cp -R "$TMP/tbase" "$TMP/t716"
 touch_at "$OLD_NOTE" "$TMP/t716/700-Sessions/$D_TODAY.md"
 echo 'more tracked work' >> "$TMP/t716/tracked.md"
 t; OUT_716_NUDGE=$(QUIPU_VAULT="$TMP/t716" QUIPU_LANG=en sh "$ROOT/knotlog" context --json UserPromptSubmit)
@@ -10902,7 +10902,7 @@ t; OUT_716_STOP_REPEAT=$(printf '{}' | QUIPU_VAULT="$TMP/t716" QUIPU_LANG=en sh 
 assert_eq "T-717 (e): immediate second Stop -> suppressed by throttle (silent)" '' "$OUT_716_STOP_REPEAT"
 
 # (f) stop_hook_active:true -> sessiz
-cp -r "$TMP/tbase" "$TMP/t718"
+cp -R "$TMP/tbase" "$TMP/t718"
 touch_at "$OLD_NOTE" "$TMP/t718/700-Sessions/$D_TODAY.md"
 echo 'new work' > "$TMP/t718/work.md"
 (cd "$TMP/t718" && git add work.md && git commit -m "new work" --quiet)
@@ -11135,7 +11135,7 @@ assert_eq "T-750: gemini adapter has balanced braces and BeforeAgent/AfterTool k
   "$(o=$(tr -cd '{' < "$ROOT/adapters/gemini/settings.json" | wc -c); c=$(tr -cd '}' < "$ROOT/adapters/gemini/settings.json" | wc -c); [ "$o" -eq "$c" ] && grep -qF '"BeforeAgent"' "$ROOT/adapters/gemini/settings.json" && grep -qF '"AfterTool"' "$ROOT/adapters/gemini/settings.json" && printf yes || printf no)"
 
 # T-751: BeforeAgent (Gemini) runs the checkpoint reminder like UserPromptSubmit does.
-cp -r "$TMP/tbase" "$TMP/t751"
+cp -R "$TMP/tbase" "$TMP/t751"
 touch_at "$OLD_NOTE" "$TMP/t751/700-Sessions/$D_TODAY.md"
 echo 'gemini work' > "$TMP/t751/work.md"
 (cd "$TMP/t751" && git add work.md && git commit -m "gemini work" --quiet)
@@ -12741,7 +12741,7 @@ t; assert_eq "T-1000: every i18n/*.txt has the key set of en.txt" '' \
      done)"
 XXH="$TMP/xxhome"
 mkdir -p "$XXH"
-for _d in lib i18n fold layout persona templates tone flair icon hooks adapters; do cp -r "$ROOT/$_d" "$XXH/$_d"; done
+for _d in lib i18n fold layout persona templates tone flair icon hooks adapters; do cp -R "$ROOT/$_d" "$XXH/$_d"; done
 cp "$ROOT/knotlog" "$ROOT/repair-hooks" "$ROOT/repair-hooks.ps1" "$XXH/"
 sed 's/^usage_help=.*/&  XXMARK/' "$ROOT/i18n/en.txt" > "$XXH/i18n/xx.txt"
 xx_run() { # language vault args...
@@ -13977,7 +13977,7 @@ t; assert_eq "T-1174: 'sk-1 task' and risk-high/task-123 are written (exit 0)" '
 
 # T-1175: the secret pattern has one source, hooks/pre-commit's _pat= line.
 B3H="$TMP/b3home"; mkdir -p "$B3H"
-for _d in lib i18n fold layout persona templates tone flair icon hooks adapters; do cp -r "$ROOT/$_d" "$B3H/$_d"; done
+for _d in lib i18n fold layout persona templates tone flair icon hooks adapters; do cp -R "$ROOT/$_d" "$B3H/$_d"; done
 cp "$ROOT/knotlog" "$B3H/"
 sed 's/AKIA\[0-9A-Z\]{16}|/&b3canary[0-9]+|/' "$ROOT/hooks/pre-commit" > "$B3H/hooks/pre-commit"
 b3_mk b3src
@@ -15898,6 +15898,7 @@ if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || 
   mkvault pa5old
   printf 'lang=en\nlayout=en\n' > "$TMP/pa5old/.knotlog/config"
   printf 'P\t1\t2026-01-01 10:00\tlesson\tpolicy_review_first\tOld format lesson\nP\t2\t2026-01-01 10:01\tfix\tpolicy_review_first\tOld format dropped\nR\t2\t2026-01-01 10:02\n' > "$TMP/pa5old/.knotlog/pending"
+  # shellcheck disable=SC2034 # output kept for debugging; the assertion below reads the exit code and the files
   PA5OLD=$(cd "$TMP/pa5old" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" pending --approve 1 </dev/null 2>&1); PA5OLDRC=$?
   t; assert_eq "T-1803: an old six-field file is approved by the new code, the line has no source suffix, and an old R line stays closed" '0 1 0 1' \
     "$PA5OLDRC $(cat "$TMP/pa5old"/*/*.md 2>/dev/null | grep -cF -- '[lesson] Old format lesson') $(cat "$TMP/pa5old"/*/*.md 2>/dev/null | grep -cF -- "($pa5_sw:") $(awk -F"$TAB" '$1=="A"&&$2==1{n++} END{print n+0}' "$TMP/pa5old/.knotlog/pending")"
@@ -15982,6 +15983,7 @@ t; assert_eq "T-1815: --history --project lists only that project's rejected pro
 t; assert_eq "T-1815: --history of a project with no rejections says so; --history without a project lists the rejected of every project" "$(memfmt en pending_history_none) yes" \
   "$pa5_h_beta $(printf '%s\n' "$pa5_h_all" | grep -qF "$pa5_ra" && printf yes || printf no)"
 pa5_before=$(cksum < "$PA5F")
+# shellcheck disable=SC2034 # output kept for debugging; the assertion below reads the exit code and the file checksum
 PA5HM=$(cd "$TMP/pa5v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en CLAUDECODE=1 sh "$ROOT/knotlog" pending --history --project alpha </dev/null 2>&1); PA5HMRC=$?
 t; assert_eq "T-1816: --history writes nothing, and runs under the agent marker too (it decides nothing)" '0 yes' \
   "$PA5HMRC $([ "$pa5_before" = "$(cksum < "$PA5F")" ] && printf yes || printf no)"
@@ -16029,7 +16031,9 @@ sg6() { # args... -> $SG6RC, stdout in $SG6OUT, stderr in $TMP/sg6.err
   SG6RC=$?
 }
 sg6p() { # pending/propose: the human gate wants a terminal marker, as in A5
+  # shellcheck disable=SC2034 # result variables for callers; not every test reads both
   SG6POUT=$(cd "$TMP/sg6v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" "$@" </dev/null 2>&1)
+  # shellcheck disable=SC2034 # see above
   SG6PRC=$?
 }
 sg6_rows() { printf '%s\n' "$SG6OUT" | sed '$d' | grep -v '^$'; }
@@ -16263,7 +16267,7 @@ chmod +x "$TMP/a7slow/find"
 A7OUT=$(cd "$TMP/a7v" && printf '%s' '{"session_id":"s8","prompt":"manager package pnpm"}' | env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en KNOTLOG_HOOK=1 KNOTLOG_CTX_QUERY_TIMEOUT=1 TMPDIR="$TMP/a7tmp" PATH="$TMP/a7slow:$PATH" sh "$ROOT/knotlog" context --json UserPromptSubmit 2>/dev/null)
 A7RC=$?
 t; assert_eq "T-2021: a selector over the time limit: exit 0, the legacy output, no note" "0:$A7LEG" "$A7RC:$(a7_norm "$A7OUT")"
-t; assert_eq "T-2022: the scratch file of the selector is removed, also after a time-out" '0' "$(ls "$TMP/a7tmp" | wc -l | tr -d ' ')"
+t; assert_eq "T-2022: the scratch file of the selector is removed, also after a time-out" '0' "$(find "$TMP/a7tmp/." ! -name . -prune | wc -l | tr -d ' ')"
 A7OUT=$(printf '%s\n' '{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"manager package pnpm"}}}' | (cd "$TMP/a7v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en KNOTLOG_CTX_QUERY_TIMEOUT=1 PATH="$TMP/a7slow:$PATH" sh "$ROOT/knotlog" mcp 2>/dev/null))
 t; assert_eq "T-2023: the MCP tool over the time limit returns the plain context, no note, not an error" '0 false' \
   "$(printf '%s' "$A7OUT" | grep -c 'a7-') $(printf '%s' "$A7OUT" | grep -o '"isError":[a-z]*' | sed 's/.*://')"

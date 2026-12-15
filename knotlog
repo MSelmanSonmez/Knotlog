@@ -1243,7 +1243,7 @@ _q_ses_hand() {
   # never written (remember) or moved (compact), and its FIRST "## " heading
   # is the live block (doctor). Other session files (Last-Session.md) keep the
   # old rules.
-  _q_sh_lang=tr
+  _q_sh_lang='tr'
   _q_sh_n=$(_q_i18n_key "$_q_HOME/i18n/${_q_sh_lang}.txt" mem_session)
   [ -n "$_q_sh_n" ] && [ "${1##*/}" = "$_q_sh_n" ]
 }
@@ -7847,8 +7847,10 @@ _q_pending_similar() {
   # distill). Another project's rejections, open and approved proposals never
   # count. Read only.
   _q_psm_prof=$(_q_fold_prof "$_q_v")
+  # shellcheck disable=SC2018,SC2019 # ASCII-only fold after sed, as in distill; [:upper:] is locale-dependent
   _q_psm_new=$(printf '%s\n' "$2" | sed -f "$_q_HOME/fold/$_q_psm_prof.sed" | tr 'A-Z' 'a-z')
   [ -f "$_q_v/$_q_SD/pending" ] || return 0
+  # shellcheck disable=SC2018,SC2019 # same ASCII-only fold as above
   PS_PROJECT=$1 LC_ALL=C awk -v mode=rejected -f "$_q_HOME/lib/pendsim.awk" "$_q_v/$_q_SD/pending" |
     sed -f "$_q_HOME/fold/$_q_psm_prof.sed" | tr 'A-Z' 'a-z' |
     PS_TEXT=$_q_psm_new LC_ALL=C awk -v mode=score -f "$_q_HOME/lib/pendsim.awk"
@@ -8289,7 +8291,11 @@ _q_cmd_suggest() {
   _q_sg_prof=$(_q_fold_prof "$_q_v")
   : > "$_q_sg_t/list"
   for _q_sg_f in "$_q_v/$_q_sessions"/*.md; do
-    [ -f "$_q_sg_f" ] && _q_safe_target "$_q_v" "$_q_sg_f" || continue
+    if [ -f "$_q_sg_f" ]; then
+      _q_safe_target "$_q_v" "$_q_sg_f" || continue
+    else
+      continue
+    fi
     _q_sg_r=${_q_sg_f#"$_q_v"/}
     case $_q_sg_r in *[[:cntrl:]]*) continue ;; esac
     printf '%s\n' "$_q_sg_r" >> "$_q_sg_t/list"
