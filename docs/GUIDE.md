@@ -415,6 +415,21 @@ memory file, that set becomes **mandatory**: one missing file is the only
 memory finding that turns doctor's exit code to 1 — a half-migrated memory
 layer is how sessions silently lose their injections.
 
+**Hand-kept `Son-Oturum.md` (opt-in).** By default a Turkish vault's
+`Son-Oturum.md` is managed like `Last-Session.md`: `remember` writes its pointer
+block, `compact` archives its old blocks, and doctor treats the last `## `
+block as the newest. If you keep that file by hand, newest block on top, add
+`session_hand=1` to `.knotlog/config`. Then `remember` and `compact` never
+write, create or move `Son-Oturum.md` (any format, root or companion folder),
+and doctor treats its **first** `## ` heading as the live block. The switch
+applies to `Son-Oturum.md` only; `Last-Session.md` is unaffected.
+
+Exact reading of the key: CR (CRLF files) and spaces or tabs around the key and
+the value are ignored, and the first `session_hand` line wins. Absent, empty or
+`0` means managed (the default). `1`, or any other nonempty value, protects the
+file: an unreadable setting fails safe, so a typo can never get your hand-kept
+file rewritten.
+
 How to read the lines that matter:
 
 - `fail` under **tools** — `sh`, `sed`, `awk`, `grep`, `tr`, `git` are the whole

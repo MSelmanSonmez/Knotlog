@@ -20,6 +20,9 @@
 BEGIN {
   OFS = sprintf("%c", 9); n = 0; ntool = 0; npath = 0; nrow = 0
   vault = ENVIRON["Q_DG_VAULT"]; mask = ENVIRON["Q_DG_MASK"]; priv = ENVIRON["Q_DG_PRIV"]
+  vault = canon(vault)
+  while (length(vault) > 1 && substr(vault, length(vault)) == "/") vault = substr(vault, 1, length(vault) - 1)
+  vpre = (vault == "") ? "" : (vault == "/") ? "/" : vault "/"
   pname = priv
   while (substr(pname, length(pname)) == "/") pname = substr(pname, 1, length(pname) - 1)
   if (maxrows == "") maxrows = 15
@@ -34,7 +37,7 @@ function outside(p,   bs, c, q) {
   if (substr(p, 1, 2) == bs bs) return 1
   q = canon(p)
   if (escaped) return 1
-  if (substr(q, 1, 1) == "/") return (vault == "" || index(q, vault "/") != 1)
+  if (substr(q, 1, 1) == "/") return (vpre == "" || index(q, vpre) != 1)
   return 0
 }
 # Lexical normal form of a path: both separators count, "." and empty parts
@@ -76,7 +79,7 @@ function private_path(p,   q, n, parts, i) {
   if (pname == "") return 0
   q = canon(p)
   if (escaped) return 0
-  if (vault != "" && index(q, vault "/") == 1) q = substr(q, length(vault) + 2)
+  if (vpre != "" && index(q, vpre) == 1) q = substr(q, length(vpre) + 1)
   n = split(q, parts, "/")
   for (i = 1; i < n; i++) if (private_comp(parts[i])) return 1
   return 0

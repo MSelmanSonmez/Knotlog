@@ -1237,12 +1237,27 @@ _q_thr_blk_lines() {
 }
 
 _q_ses_hand() {
-  # _q_ses_hand FILE -- is FILE the user's own Son-Oturum.md? Decided by the
-  # NAME alone (the Turkish session file name, i18n mem_session of tr), never
-  # by what the file holds: whatever its format, an existing Son-Oturum.md is
-  # never written (remember) or moved (compact), and its FIRST "## " heading
-  # is the live block (doctor). Other session files (Last-Session.md) keep the
-  # old rules.
+  # _q_ses_hand FILE -- is FILE a hand-kept Son-Oturum.md? Opt-in via the vault
+  # config key session_hand. CR and blanks around key and value are ignored;
+  # the first such line counts. Absent, empty or 0: managed like any session
+  # file (default). 1 or any other nonempty value (fail safe: a typo protects
+  # the hand file): hand-kept. When on, decided by the NAME alone (the
+  # Turkish session file name, i18n mem_session of tr), never by what the file
+  # holds: whatever its format, an existing Son-Oturum.md is never written
+  # (remember) or moved (compact), and its FIRST "## " heading is the live
+  # block (doctor). Other session files keep the old rules.
+  _q_sh_v=
+  if [ -f "$_q_v/$_q_SD/config" ]; then
+    _q_sh_v=$(awk '
+      { t = $0; sub(/^[ \t]+/, "", t); i = index(t, "=")
+        if (i == 0) next
+        k = substr(t, 1, i - 1); sub(/[ \t\r]+$/, "", k)
+        if (k != "session_hand") next
+        v = substr(t, i + 1); sub(/^[ \t]+/, "", v); sub(/[ \t\r]+$/, "", v)
+        print v; exit }
+    ' "$_q_v/$_q_SD/config" 2>/dev/null || true)
+  fi
+  case $_q_sh_v in '' | 0) return 1 ;; esac
   _q_sh_lang='tr'
   _q_sh_n=$(_q_i18n_key "$_q_HOME/i18n/${_q_sh_lang}.txt" mem_session)
   [ -n "$_q_sh_n" ] && [ "${1##*/}" = "$_q_sh_n" ]
@@ -5448,9 +5463,18 @@ _q_ctx_text() {
   # inside this project's zero-dependency rule. Weekday name is i18n data
   # (day_1..day_7, Monday=1 per POSIX `date +%u`), never a hardcoded English
   # array -- every user-visible string in this project comes from i18n.
-  _q_now_date=$(date +%Y-%m-%d)
-  _q_now_time=$(date +%H:%M)
-  _q_now_dow=$(date +%u)
+  # `context --bridge` renders this text twice; it sets _q_ctx_clock (one
+  # "date time dow" reading) so both renders carry the same minute.
+  if [ -n "${_q_ctx_clock:-}" ]; then
+    _q_now_date=${_q_ctx_clock%% *}
+    _q_now_time=${_q_ctx_clock#* }
+    _q_now_dow=${_q_now_time#* }
+    _q_now_time=${_q_now_time%% *}
+  else
+    _q_now_date=$(date +%Y-%m-%d)
+    _q_now_time=$(date +%H:%M)
+    _q_now_dow=$(date +%u)
+  fi
   case "$_q_now_dow" in
     1) _q_now_day=$(_q_msg day_1) ;;
     2) _q_now_day=$(_q_msg day_2) ;;
@@ -5571,28 +5595,19 @@ _q_ctx_text() {
   }
   _q_add_act "$(_q_msg ctx_activity)"
   # Tail window: the last $_q_limit rows that name a path inside the vault
-  # (an absolute Linux or Windows path is outside it: such rows are left out
-  # before the window is cut), and a path that repeats inside the window keeps
+  # (digest.awk mode=keep alone decides that, against the normalised vault
+  # root it is given: rows outside it are left out before the window is
+  # cut; no second filter here), and a path that repeats inside the window keeps
   # only its newest row. Rows that do not parse (no path) pass through as they
   # were.
   _q_act_tail=
   if [ -s "$_q_log" ]; then
     # shellcheck disable=SC2031 # the outer _q_limit; the earlier assignment was in a subshell
-    _q_act_tail=$(Q_DG_VAULT=$_q_v Q_DG_PRIV=$_q_priv_dir awk -v mode=keep -f "$_q_HOME/lib/digest.awk" "$_q_log" | Q_CTX_V=$_q_v awk -v n="$_q_limit" '
-      function outside(p,   bs, c) {
-        bs = sprintf("%c", 92)
-        if (substr(p, 1, 1) == "/") return (vault == "" || index(p, vault "/") != 1)
-        c = substr(p, 3, 1)
-        if (substr(p, 2, 1) == ":" && (c == "/" || c == bs) && toupper(substr(p, 1, 1)) != tolower(substr(p, 1, 1))) return 1
-        if (substr(p, 1, 2) == bs bs) return 1
-        return 0
-      }
-      BEGIN { vault = ENVIRON["Q_CTX_V"] }
+    _q_act_tail=$(Q_DG_VAULT=$_q_v Q_DG_PRIV=$_q_priv_dir awk -v mode=keep -f "$_q_HOME/lib/digest.awk" "$_q_log" | awk -v n="$_q_limit" '
       {
         s = $0; k = 0
         while (k < 3 && (p = index(s, " | ")) > 0) { s = substr(s, p + 3); k++ }
         path = (k == 3) ? s : ""
-        if (path != "" && outside(path)) next
         line[++c] = $0; pth[c] = path
       }
       END {
@@ -6506,13 +6521,17 @@ _q_cmd_context() {
   # valid root threads block is not written into either. Without such blocks
   # both texts are what they always were.
   _q_text_ag=
+  _q_ctx_clock=
   if [ "$_q_bridge" -eq 1 ]; then
+    # One clock reading for both renders (a minute may turn between them).
+    _q_ctx_clock=$(date '+%Y-%m-%d %H:%M %u')
     _q_cb_mode=off
     _q_ctx_text
     _q_text_ag=$_q_text
     _q_cb_mode=skip
   fi
   _q_ctx_text
+  _q_ctx_clock=
 
   # Synthetic turn: the agent host fires the prompt hook for its own messages
   # (task notifications, cross-session messages); those are not user turns, so

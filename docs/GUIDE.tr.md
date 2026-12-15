@@ -417,10 +417,24 @@ eklediğinizde eskisi kendiliğinden tarih olur.
 Hafıza dosyalarının adları kasanın dilini izler (`Son-Oturum.md`/`Kurallar.md`/
 `Çekirdek.md`/`Günlük.md`; İngilizce kasada `Last-Session.md`/`Rules.md`/
 `Core.md`/`Journal.md`) ve öbür dildeki ad geri düşüş olarak kabul edilir.
+
 Kasanız elle yazılmış bir hafıza dosyası taşıdığı anda bu küme **zorunlu**
 olur: eksik bir dosya doctor'ın tek çıkış kodunu 1'e çeviren hafıza hatasıdır —
 yarısı göçmüş bir hafıza katmanı, oturumların enjeksiyonlarını sessizce
 kaybetmesidir.
+
+**Elle tutulan `Son-Oturum.md` (isteğe bağlı).** `Son-Oturum.md` varsayılan
+olarak Knotlog tarafından yönetilir. Dosyayı elle, en yeni blok üstte olacak
+şekilde tutuyorsanız `.knotlog/config` içine `session_hand=1` ekleyin. Bu
+ayarla `remember` ve `compact` dosyayı yazmaz, oluşturmaz veya taşımaz (her
+biçim, kök veya eşlik eden klasör). Doctor ilk `## ` başlığını güncel sayar.
+Ayar yalnızca `Son-Oturum.md` içindir; `Last-Session.md` etkilenmez.
+
+Anahtarın tam okunuşu: CR (CRLF dosyalar) ile anahtar ve değerin çevresindeki
+boşluk/sekmeler yok sayılır; ilk `session_hand` satırı geçerlidir. Yok, boş ya
+da `0` yönetilen demektir (varsayılan). `1` ya da boş olmayan başka herhangi
+bir değer dosyayı korur: okunamayan ayar güvenli tarafa düşer, yani bir yazım
+hatası elle tuttuğunuz dosyanın yeniden yazılmasına yol açmaz.
 
 Önemli satırlar nasıl okunur:
 

@@ -68,6 +68,9 @@ mkv() {
   mkdir -p "$1/.knotlog"
   printf 'lang=%s\nlayout=%s\n' "$2" "$3" > "$1/.knotlog/config"
 }
+hand() { # DIR: opt that vault in to a hand-kept Son-Oturum.md (session_hand=1)
+  printf 'session_hand=1\n' >> "$1/.knotlog/config"
+}
 use() { # DIR: point every command at that vault
   KNOTLOG_VAULT=$1
   QUIPU_VAULT=$1
@@ -310,7 +313,7 @@ expect "Y7 an old Gerçekler.md is kept, no Temeller.md beside it" "yes no" \
 # ---------------------------------------------------------------- Y3
 # Hand-kept Son-Oturum.md: newest block first, so the FIRST heading is the live one.
 mkmem() { # DIR: tr vault with the five memory files; Kurallar edited so it counts as adopted
-  mkv "$1" tr tr; use "$1"
+  mkv "$1" tr tr; hand "$1"; use "$1"
   printf '# Kurallar\n- sentetik kural\n' > "$1/Kurallar.md"
   printf 'cekirdek\n' > "$1/Çekirdek.md"
   printf 'gunluk\n' > "$1/Günlük.md"
@@ -443,7 +446,7 @@ en yeni elle yazilmis blok
 
 eski blok
 '
-V=$W/y5; mkv "$V" tr tr; use "$V"
+V=$W/y5; mkv "$V" tr tr; hand "$V"; use "$V"
 printf '%s' "$HAND" > "$V/Son-Oturum.md"
 cp "$V/Son-Oturum.md" "$W/out/y5.before"
 printf '%s\n' '2026-06-15T10:00 | PostToolUse | Edit | notes/a.md' >> "$V/.knotlog/activity.log"
@@ -457,7 +460,7 @@ expect "Y5+ the watermark still moves" yes "$([ -s "$V/.knotlog/remembered" ] &&
 # card headings, a knotlog:start block, free text without any heading, an
 # empty file, CRLF, no trailing newline.
 y5fmt() { # NAME CONTENT: a tr vault whose Son-Oturum.md holds CONTENT; two remembers; unchanged?
-  V=$W/$1; mkv "$V" tr tr; use "$V"
+  V=$W/$1; mkv "$V" tr tr; hand "$V"; use "$V"
   printf '%s' "$2" > "$V/Son-Oturum.md"
   cp "$V/Son-Oturum.md" "$W/out/$1.before"
   printf '%s\n' '2026-06-15T10:00 | PostToolUse | Edit | notes/a.md' >> "$V/.knotlog/activity.log"
@@ -488,7 +491,7 @@ $(printf '\r')
 eski blok$(printf '\r')
 "
 # The check is the file NAME, so a Son-Oturum.md in the companion folder counts too.
-V=$W/y5comp; mkv "$V" tr tr; use "$V"
+V=$W/y5comp; mkv "$V" tr tr; hand "$V"; use "$V"
 CD=$(awk -F"$TAB" '$1 == "companion" { print $2; exit }' "$ROOT/layout/tr.txt")
 mkdir -p "$V/$CD"
 printf '## 2026-09-01 10:00 · claude · aaaaaaaa\n\nkart\n' > "$V/$CD/Son-Oturum.md"
@@ -500,7 +503,7 @@ expect "Y5 and no second Son-Oturum.md is made at the root" no "$([ -f "$V/Son-O
 # Contract: with no session file at all, remember does not create Son-Oturum.md
 # either (not at the root, not in the companion folder), twice over; the day's
 # note and the watermark still happen.
-V=$W/y5new; mkv "$V" tr tr; use "$V"
+V=$W/y5new; mkv "$V" tr tr; hand "$V"; use "$V"
 CDN=$(awk -F"$TAB" '$1 == "companion" { print $2; exit }' "$ROOT/layout/tr.txt")
 printf '%s\n' '2026-06-15T10:00 | PostToolUse | Edit | notes/a.md' >> "$V/.knotlog/activity.log"
 kl remember >/dev/null 2>&1 || bad "y5new remember rc"
@@ -525,7 +528,7 @@ threads_fixture() { # FILE
     printf '<!-- knotlog:threads:end -->\n'
   } > "$1"
 }
-V=$W/y8; mkv "$V" tr tr; use "$V"
+V=$W/y8; mkv "$V" tr tr; hand "$V"; use "$V"
 kl init --no-prompt >/dev/null 2>&1 || bad "y8 init rc"
 {
   i=1

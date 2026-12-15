@@ -1683,6 +1683,7 @@ t; assert_eq "remember: Last-Session keeps user line and one block" 'yes' \
 # shadowed the real one for doctor. The summary line's "events" word was
 # hardcoded English too.
 QUIPU_VAULT="$TMP/vr539" QUIPU_LANG=tr sh "$ROOT/knotlog" init --layout tr >/dev/null 2>&1
+printf 'session_hand=1\n' >> "$TMP/vr539/.knotlog/config"
 mkdir -p "$TMP/vr539/🔮 Asistan"
 printf '## oturum\n\nelle yazilmis satir\n' > "$TMP/vr539/🔮 Asistan/Son-Oturum.md"
 rm -f "$TMP/vr539/Son-Oturum.md" "$TMP/vr539/Last-Session.md"
@@ -1704,6 +1705,79 @@ t; assert_eq "T-539 (Y5): with no session file, remember creates no Son-Oturum.m
   "$([ -f "$TMP/vr539/Son-Oturum.md" ] && printf yes || printf no) $([ -f "$TMP/vr539/Last-Session.md" ] && printf yes || printf no)"
 t; assert_eq "T-539 (Y5): ...nor in the companion folder" 'no' \
   "$([ -f "$TMP/vr539/🔮 Asistan/Son-Oturum.md" ] && printf yes || printf no)"
+
+# session_hand regression: WITHOUT the opt-in a Turkish vault's Son-Oturum.md is
+# an ordinary managed session file (upstream behaviour). remember writes its
+# pointer block into it and compact moves its old blocks to the archive.
+QUIPU_VAULT="$TMP/vr539d" QUIPU_LANG=tr sh "$ROOT/knotlog" init --layout tr >/dev/null 2>&1
+printf '## oturum\n\nelle yazilmis satir\n' > "$TMP/vr539d/Son-Oturum.md"
+printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | not.md' >> "$TMP/vr539d/.knotlog/activity.log"
+QUIPU_VAULT="$TMP/vr539d" QUIPU_LANG=tr sh "$ROOT/knotlog" remember >/dev/null 2>&1
+t; assert_eq "session_hand default off: remember writes its block into a Turkish Son-Oturum.md, user text kept" 'yes' \
+  "$(grep -qF 'elle yazilmis satir' "$TMP/vr539d/Son-Oturum.md" \
+     && [ "$(grep -c 'knotlog:start' "$TMP/vr539d/Son-Oturum.md")" = 1 ] && printf yes || printf no)"
+t; assert_eq "session_hand default off: no root Last-Session.md appears" 'no' \
+  "$([ -f "$TMP/vr539d/Last-Session.md" ] && printf yes || printf no)"
+{ i=1; while [ "$i" -le 6 ]; do printf '## 2026-08-%02d\n\nblok %s\n\n' "$i" "$i"; i=$((i + 1)); done; } > "$TMP/vr539d/Son-Oturum.md"
+QUIPU_VAULT="$TMP/vr539d" QUIPU_LANG=tr sh "$ROOT/knotlog" compact --keep 2 --apply >/dev/null 2>&1
+t; assert_eq "session_hand default off: compact keeps the newest 2 blocks of Son-Oturum.md and archives the rest" '2 yes' \
+  "$(grep -c '^## ' "$TMP/vr539d/Son-Oturum.md" || true) $([ -n "$(find "$TMP/vr539d" -name 'Son-Oturum-Arsivi.md')" ] && printf yes || printf no)"
+
+# session_hand=1: the same vault shape, opted in. Son-Oturum.md is never
+# written, created or moved by remember and compact.
+QUIPU_VAULT="$TMP/vr539h" QUIPU_LANG=tr sh "$ROOT/knotlog" init --layout tr >/dev/null 2>&1
+printf 'session_hand=1\n' >> "$TMP/vr539h/.knotlog/config"
+{ i=1; while [ "$i" -le 6 ]; do printf '## 2026-08-%02d\n\nblok %s\n\n' "$i" "$i"; i=$((i + 1)); done; } > "$TMP/vr539h/Son-Oturum.md"
+cp "$TMP/vr539h/Son-Oturum.md" "$TMP/vr539h.before"
+printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | not.md' >> "$TMP/vr539h/.knotlog/activity.log"
+QUIPU_VAULT="$TMP/vr539h" QUIPU_LANG=tr sh "$ROOT/knotlog" remember >/dev/null 2>&1
+QUIPU_VAULT="$TMP/vr539h" QUIPU_LANG=tr sh "$ROOT/knotlog" compact --keep 2 --apply >/dev/null 2>&1
+t; assert_eq "session_hand=1: remember and compact leave Son-Oturum.md byte for byte, no archive" 'yes 0' \
+  "$(cmp -s "$TMP/vr539h.before" "$TMP/vr539h/Son-Oturum.md" && printf yes || printf no) $(find "$TMP/vr539h" -name 'Son-Oturum-Arsivi.md' | wc -l | tr -d ' ')"
+
+# session_hand parsing: CR and blanks are ignored, an invalid nonempty value
+# protects the file (fail safe), absent/empty/0 leave it managed.
+sh_hand_case() { # NAME CONFIG_PRINTF_FORMAT -> "kept" when remember left Son-Oturum.md untouched
+  QUIPU_VAULT="$TMP/$1" QUIPU_LANG=tr sh "$ROOT/knotlog" init --layout tr >/dev/null 2>&1
+  printf "$2" >> "$TMP/$1/.knotlog/config"
+  printf '## oturum\n\nelle yazilmis satir\n' > "$TMP/$1/Son-Oturum.md"
+  cp "$TMP/$1/Son-Oturum.md" "$TMP/$1.before"
+  printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | not.md' >> "$TMP/$1/.knotlog/activity.log"
+  QUIPU_VAULT="$TMP/$1" QUIPU_LANG=tr sh "$ROOT/knotlog" remember >/dev/null 2>&1
+  cmp -s "$TMP/$1.before" "$TMP/$1/Son-Oturum.md" && printf kept || printf managed
+}
+t; assert_eq "session_hand=1 with CRLF is honoured" 'kept' "$(sh_hand_case vsh1 'session_hand=1\r\n')"
+t; assert_eq "session_hand with blanks around key and value is honoured" 'kept' "$(sh_hand_case vsh2 '  session_hand = 1 \t\r\n')"
+t; assert_eq "session_hand with an invalid nonempty value protects the file" 'kept' "$(sh_hand_case vsh3 'session_hand=yes\n')"
+t; assert_eq "session_hand=0 stays managed" 'managed' "$(sh_hand_case vsh4 'session_hand=0\n')"
+t; assert_eq "session_hand=0 with CRLF stays managed" 'managed' "$(sh_hand_case vsh5 'session_hand=0\r\n')"
+t; assert_eq "session_hand with an empty value stays managed" 'managed' "$(sh_hand_case vsh6 'session_hand=\n')"
+
+# digest.awk: the vault path is normalised (canon, trailing slash stripped,
+# root kept), so a non-canonical Q_DG_VAULT still tells inside from outside.
+printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | /v/x/a.md' '2026-08-20T10:01 | PostToolUse | Edit | /elsewhere/b.md' > "$TMP/dg-vault.log"
+t; assert_eq "digest.awk: vault with trailing slashes and dot parts" '/v/x/a.md' \
+  "$(Q_DG_VAULT='/v/./y/../x//' awk -v ctx=1 -f "$ROOT/lib/digest.awk" "$TMP/dg-vault.log" | cut -f1)"
+printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | /a.md' > "$TMP/dg-root.log"
+t; assert_eq "digest.awk: vault / keeps in-root paths inside" '/a.md' \
+  "$(Q_DG_VAULT=/ awk -v ctx=1 -f "$ROOT/lib/digest.awk" "$TMP/dg-root.log" | cut -f1)"
+t; assert_eq "digest.awk: path outside the vault is dropped" '' \
+  "$(Q_DG_VAULT=/v/x/ awk -v ctx=1 -f "$ROOT/lib/digest.awk" "$TMP/dg-root.log" | cut -f1)"
+
+# context activity tail: only digest.awk mode=keep filters by vault, so a
+# non-canonical vault path still shows its in-vault absolute rows (synthetic
+# vault under $TMP; the filesystem root is never used as a vault here).
+mkvault vctxnc
+printf 'lang=en\n' >> "$TMP/vctxnc/.knotlog/config"
+: > "$TMP/vctxnc/.knotlog/index.tsv"
+printf '%s\n' \
+  "2026-08-20T10:00 | PostToolUse | Edit | $TMP/vctxnc/inside-nc.md" \
+  '2026-08-20T10:01 | PostToolUse | Edit | /elsewhere-nc/out.md' \
+  'malformed-nc row without a path' \
+  > "$TMP/vctxnc/.knotlog/activity.log"
+t; CTXNC=$(QUIPU_VAULT="$TMP/vctxnc/../vctxnc/" QUIPU_LANG=en sh "$ROOT/knotlog" context 2>/dev/null)
+assert_eq "context tail: non-canonical vault keeps in-vault absolute row, drops outside, keeps malformed" 'yes yes yes' \
+  "$(printf '%s\n' "$CTXNC" | grep -qF "2026-08-20T10:00 | PostToolUse | Edit | $TMP/vctxnc/inside-nc.md" && printf yes || printf no) $(printf '%s\n' "$CTXNC" | grep -qF '/elsewhere-nc/out.md' && printf no || printf yes) $(printf '%s\n' "$CTXNC" | grep -qF 'malformed-nc row' && printf yes || printf no)"
 
 mkrem vr36
 printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | 500-Knowledge/not.md' >> "$TMP/vr36/.knotlog/activity.log"
@@ -6436,6 +6510,31 @@ t; assert_eq "T-340: a second --bridge run adds no duplicate blocks" 'yes' \
      && [ "$(grep -c 'knotlog:context:start' "$TMP/vbr2/AGENTS.md")" = 1 ] \
      && printf yes || printf no)"
 
+# T-340 (clock): --bridge renders the context text twice (AGENTS.md, CLAUDE.md).
+# A synthetic `date` that advances one minute on EVERY clock read makes the
+# minute "turn" between the renders deterministically; both files must still
+# carry the same now line, i.e. the clock is read once per invocation.
+mkdir -p "$TMP/t340clk"
+printf '0\n' > "$TMP/t340clk/n"
+cat > "$TMP/t340clk/date" <<EOF
+#!/bin/sh
+case "\$1" in
+  +%H:%M|'+%Y-%m-%d %H:%M %u')
+    n=\$(cat "$TMP/t340clk/n"); n=\$((n + 1)); printf '%s\n' "\$n" > "$TMP/t340clk/n"
+    m=\$(printf '%02d' "\$n")
+    if [ "\$1" = +%H:%M ]; then printf '10:%s\n' "\$m"
+    else printf '2026-01-05 10:%s 1\n' "\$m"; fi
+    exit 0 ;;
+esac
+exec $(command -v date) "\$@"
+EOF
+chmod +x "$TMP/t340clk/date"
+PATH="$TMP/t340clk:$PATH" QUIPU_VAULT="$TMP/vbr2" QUIPU_LANG=en sh "$ROOT/knotlog" context --bridge >/dev/null 2>&1
+t; assert_eq "T-340: --bridge: both files carry the same now line when the minute turns between renders" 'yes' \
+  "$(a=$(grep -m1 '2026-01-05 10:' "$TMP/vbr2/AGENTS.md")
+     c=$(grep -m1 '2026-01-05 10:' "$TMP/vbr2/CLAUDE.md")
+     [ -n "$a" ] && [ "$a" = "$c" ] && printf yes || printf no)"
+
 # T-341: user-written text outside the markers survives in CLAUDE.md. This is
 # the file most likely to hold hand-written project instructions (a real
 # vault has a 38 KB one), so the bridge must never clobber it.
@@ -7198,6 +7297,25 @@ t; assert_eq "D2 T-385: no path row for excluded shapes or existing targets" '0'
 # OLD block is history and stays silent; the same dead path in the NEWEST
 # block warns. Both halves tested, in order.
 mkenmem td3 tr
+# Default (no session_hand): Son-Oturum.md is a managed file, the LAST "## "
+# block is the newest, so a dead path only in the FIRST block is history.
+cat > "$TMP/td3/Son-Oturum.md" <<'EOF'
+## 2026-09-02
+
+eski blok `🗂️ Projeler/OlmayanProje/eski.md`
+
+## 2026-09-03
+
+yeni blok
+EOF
+t; (cd "$TMP/td3" && "$ROOT/knotlog" doctor) >"$TMP/td3d.out" 2>&1
+assert_eq "D3 session_hand default off: the last block is the newest, a dead path in the first is silent" '0' \
+  "$(awk -F"$TAB" -v n="$(mtr doc_paths)" '$2 == n { c++ } END { print c + 0 }' "$TMP/td3d.out")"
+# Opt in: the FIRST heading is the live block, so the same file now warns.
+printf 'session_hand=1\n' >> "$TMP/td3/.knotlog/config"
+t; (cd "$TMP/td3" && "$ROOT/knotlog" doctor) >"$TMP/td3o.out" 2>&1
+assert_eq "D3 session_hand=1: the first block is the newest, the same dead path warns" 'yes' \
+  "$([ "$(awk -F"$TAB" -v n="$(mtr doc_paths)" '$2 == n { c++ } END { print c + 0 }' "$TMP/td3o.out")" -gt 0 ] && printf yes || printf no)"
 cat > "$TMP/td3/Son-Oturum.md" <<'EOF'
 ## 2026-09-02
 
