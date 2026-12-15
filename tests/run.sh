@@ -14171,7 +14171,7 @@ b2_mk() { # name [config line...] -> git-less en vault, plain layout
   mkdir -p "$TMP/$_b2_v/700-Sessions"
 }
 b2_log() { # name count path -> append count activity events on path
-  awk -v n="$2" -v p="$3" 'BEGIN { for (i = 1; i <= n; i++) printf "2026-10-31T10:%02d | PostToolUse | Edit | %s\n", i % 60, p }' \
+  B2_LOG_PATH="$3" awk -v n="$2" 'BEGIN { p = ENVIRON["B2_LOG_PATH"]; for (i = 1; i <= n; i++) printf "2026-10-31T10:%02d | PostToolUse | Edit | %s\n", i % 60, p }' \
     >> "$TMP/$1/.knotlog/activity.log"
 }
 b2_41() { b2_log "$1" 20 a.md; b2_log "$1" 15 b.md; b2_log "$1" 6 c.md; } # 41 events, a > b > c
@@ -14232,6 +14232,67 @@ t; assert_eq "T-1213: stop_hook_active true -> silent, no watermark" '||no' \
   "$(b2_stop b2act '{"stop_hook_active": true}')|$(b2_stop b2act '{"stop_hook_active":true}')|$(b2_yn test -e "$TMP/b2act/.knotlog/reviewed")"
 t; assert_eq "T-1213: ...and the next plain Stop still asks" 'block' \
   "$(b2_stop b2act '{}' | awk -f "$LIB/jsonfield.awk" -f "$DRV/hookdecision.awk" -)"
+
+# T-1214 (privacy): paths under the private folder never reach the context
+# queue, the digest table or the review ask. Public paths keep their behaviour.
+b2_mk b2priv
+b2_pv="$TMP/b2priv"
+b2_log b2priv 1 'pub/n.md'
+b2_log b2priv 1 '🏠 Kişisel İşler/emoji-rel.md'
+b2_log b2priv 1 'Kişisel İşler/plain-rel.md'
+b2_log b2priv 1 'a/🏠 Kişisel İşler/deep/nested.md'
+b2_log b2priv 1 "$b2_pv/🏠 Kişisel İşler/abs-in.md"
+b2_log b2priv 1 "$b2_pv/pub/abs-pub.md"
+b2_log b2priv 1 '/home/other/outside.md'
+b2_log b2priv 1 'Eski Kişisel İşler/lookalike.md'
+b2_log b2priv 1 'pub/Kişisel İşler'
+B2PCTX=$(QUIPU_LANG=en QUIPU_VAULT="$b2_pv" sh "$ROOT/knotlog" context 2>/dev/null)
+t; assert_eq "T-1214: no private folder path in the context (queue and table); the outside path stays out too" '0' \
+  "$(printf '%s\n' "$B2PCTX" | grep -cE 'emoji-rel|plain-rel|nested\.md|abs-in|outside\.md')"
+t; assert_eq "T-1214: public, vault-absolute, look-alike folder and a FILE named like the folder all stay (queue + table = 2 lines each)" '2 2 2 2' \
+  "$(for _b2_k in 'pub/n.md' 'abs-pub.md' 'lookalike.md' 'pub/Kişisel İşler'; do printf '%s\n' "$B2PCTX" | grep -cF -- "$_b2_k"; done | tr '\n' ' ' | sed 's/ $//')"
+# the review ask: 41 private events must not name the folder; the mask text stands in.
+b2_mk b2privr
+b2_pr="$TMP/b2privr"
+b2_log b2privr 20 '🏠 Kişisel İşler/emoji-rel.md'
+b2_log b2privr 15 "$b2_pr/Kişisel İşler/abs-in.md"
+b2_log b2privr 6 '/home/other/outside.md'
+B2PR=$(b2_stop b2privr '{}' QUIPU_LANG=en)
+t; assert_eq "T-1214: the review ask names no private or outside path, and still asks" 'block 0' \
+  "$(printf '%s' "$B2PR" | awk -f "$LIB/jsonfield.awk" -f "$DRV/hookdecision.awk" -) $(b2_reason "$B2PR" | grep -cE 'emoji-rel|abs-in|outside|Kişisel')"
+t; assert_eq "T-1214: the review ask carries the mask text" 'yes' \
+  "$(b2_contains "$(b2_reason "$B2PR")" "$(mi18n en digest_masked)")"
+
+# T-1214b (privacy, negative): a Windows-separator relative path, a "../" climb out
+# of the vault, a "x/../" detour into the private folder and a vault-absolute
+# path that climbs out must not reach the context or the review ask; ordinary
+# relative paths (also with "./" or an inner "..") stay.
+BS=$(printf '\134')
+b2_mk b2esc
+b2_ev="$TMP/b2esc"
+b2_log b2esc 1 "🏠 Kişisel İşler${BS}win-priv.md"
+b2_log b2esc 1 "a${BS}Kişisel İşler${BS}deep${BS}win-deep.md"
+b2_log b2esc 1 '../esc-up.md'
+b2_log b2esc 1 "..${BS}esc-winup.md"
+b2_log b2esc 1 'pub/../../esc-inner.md'
+b2_log b2esc 1 'pub/../Kişisel İşler/detour.md'
+b2_log b2esc 1 "$b2_ev/../esc-abs.md"
+b2_log b2esc 1 'pub/ok-plain.md'
+b2_log b2esc 1 './pub/ok-dot.md'
+b2_log b2esc 1 'pub/x/../ok-inner.md'
+b2_log b2esc 1 "pub${BS}ok-win.md"
+B2ECTX=$(QUIPU_LANG=en QUIPU_VAULT="$b2_ev" sh "$ROOT/knotlog" context 2>/dev/null)
+t; assert_eq "T-1214b: backslash-private, ../ escapes, detour into the private folder and an absolute climb stay out of the context" '0' \
+  "$(printf '%s\n' "$B2ECTX" | grep -cE 'win-priv|win-deep|esc-up|esc-winup|esc-inner|detour|esc-abs')"
+t; assert_eq "T-1214b: ordinary relative paths (plain, ./, inner .., backslash) still appear" '1 1 1 1' \
+  "$(for _b2_k in 'ok-plain.md' 'ok-dot.md' 'ok-inner.md' 'ok-win.md'; do printf '%s\n' "$B2ECTX" | grep -cF -- "$_b2_k" | awk '{ print ($1 > 0) }'; done | tr '\n' ' ' | sed 's/ $//')"
+b2_mk b2escr
+b2_log b2escr 20 "🏠 Kişisel İşler${BS}win-priv.md"
+b2_log b2escr 15 '../esc-up.md'
+b2_log b2escr 6 'pub/../../esc-inner.md'
+B2ER=$(b2_stop b2escr '{}' QUIPU_LANG=en)
+t; assert_eq "T-1214b: the review ask names none of them, and still asks" 'block 0' \
+  "$(printf '%s' "$B2ER" | awk -f "$LIB/jsonfield.awk" -f "$DRV/hookdecision.awk" -) $(b2_reason "$B2ER" | grep -cE 'win-priv|esc-up|esc-inner|Kişisel')"
 
 # T-1214: profile=manual and profile=economical silence the ask.
 b2_mk b2man profile=manual; b2_41 b2man

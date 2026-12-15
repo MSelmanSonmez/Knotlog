@@ -11,6 +11,8 @@
 #   -v ctx=1 [-v maxrows=N]  the context activity table: Read events and paths
 #       outside the vault (absolute Linux or Windows) are left out, only the
 #       newest N (default 15) paths are printed, newest first.
+#       Paths under Q_DG_PRIV are left out too.
+#   mode=keep: copy the log lines, dropping outside-vault and private paths.
 #   mode=digest with Q_DG_MASK set: a path outside the vault, or under the
 #       private folder Q_DG_PRIV, is printed as the mask text instead.
 # Strings travel through the environment (Q_DG_VAULT, Q_DG_MASK, Q_DG_PRIV),
@@ -25,13 +27,37 @@ BEGIN {
 }
 # Absolute path that is not inside the vault: /linux/path, C:/dir, C:<bs>dir,
 # or a UNC path. The vault's own absolute spelling counts as inside.
-function outside(p,   bs, c) {
+function outside(p,   bs, c, q) {
   bs = sprintf("%c", 92)
-  if (substr(p, 1, 1) == "/") return (vault == "" || index(p, vault "/") != 1)
   c = substr(p, 3, 1)
   if (substr(p, 2, 1) == ":" && (c == "/" || c == bs) && toupper(substr(p, 1, 1)) != tolower(substr(p, 1, 1))) return 1
   if (substr(p, 1, 2) == bs bs) return 1
+  q = canon(p)
+  if (escaped) return 1
+  if (substr(q, 1, 1) == "/") return (vault == "" || index(q, vault "/") != 1)
   return 0
+}
+# Lexical normal form of a path: both separators count, "." and empty parts
+# vanish, ".." pops one part. Sets escaped=1 when a relative path climbs above
+# its start (it leaves the vault); an absolute path keeps its leading "/" and
+# a trailing separator stays as a trailing "/". Nothing touches the disk.
+function canon(p,   bs, a, t, parts, np, i, out, sp, stack) {
+  bs = sprintf("%c", 92)
+  escaped = 0
+  while ((i = index(p, bs)) > 0) p = substr(p, 1, i - 1) "/" substr(p, i + 1)
+  a = (substr(p, 1, 1) == "/")
+  t = (substr(p, length(p)) == "/")
+  np = split(p, parts, "/"); sp = 0
+  for (i = 1; i <= np; i++) {
+    if (parts[i] == "" || parts[i] == ".") continue
+    if (parts[i] == "..") { if (sp > 0) sp--; else if (!a) escaped = 1; continue }
+    stack[++sp] = parts[i]
+  }
+  out = ""
+  for (i = 1; i <= sp; i++) out = out (i > 1 ? "/" : "") stack[i]
+  if (a) out = "/" out
+  if (t && sp > 0) out = out "/"
+  return out
 }
 # Is the directory component c the private folder? Whole component only:
 # the bare name, or the name behind an emoji-style prefix ("<symbols> name",
@@ -48,11 +74,20 @@ function private_comp(c,   k, pre) {
 # prefix), at any depth. The last component is the file, never the folder.
 function private_path(p,   q, n, parts, i) {
   if (pname == "") return 0
-  q = p
+  q = canon(p)
+  if (escaped) return 0
   if (vault != "" && index(q, vault "/") == 1) q = substr(q, length(vault) + 2)
   n = split(q, parts, "/")
   for (i = 1; i < n; i++) if (private_comp(parts[i])) return 1
   return 0
+}
+# mode=keep: the log lines as they were, minus those naming a path outside the
+# vault or under the private folder. Lines with no path pass through.
+mode == "keep" {
+  s = $0; k = 0
+  while (k < 3 && (p = index(s, " | ")) > 0) { s = substr(s, p + 3); k++ }
+  if (k < 3 || s == "" || !(outside(s) || private_path(s))) print
+  next
 }
 {
   s = $0
@@ -68,7 +103,7 @@ function private_path(p,   q, n, parts, i) {
   tool = substr(s, 1, p - 1)
   path = substr(s, p + 3)
   if (path == "") next
-  if (ctx && mode != "digest" && (tool == "Read" || outside(path))) next
+  if (ctx && mode != "digest" && (tool == "Read" || outside(path) || private_path(path))) next
   if (mode == "digest" && mask != "" && (outside(path) || private_path(path))) path = mask
   n++
   if (n == 1) first = ts

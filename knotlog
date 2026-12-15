@@ -356,7 +356,7 @@ _q_review_due() {
   # shortcut: the watermark is a line's text, so a later identical line (same minute, tool, path) restarts the count early; upgrade to a line offset if asks go missing.
   _q_rv_d=$(awk 'FILENAME != ARGV[2] { wm = $0; next } { line[FNR] = $0; if ($0 == wm) last = FNR }
     END { for (i = last + 1; i <= FNR; i++) print line[i] }' "$_q_rv_wm" "$_q_rv_log" |
-    awk -v mode=digest -f "$_q_HOME/lib/digest.awk")
+    Q_DG_VAULT=$1 Q_DG_MASK=$(_q_msg digest_masked) Q_DG_PRIV=$_q_priv_dir awk -v mode=digest -f "$_q_HOME/lib/digest.awk")
   _q_rv_tab=$(printf '\t')
   _q_rv_n=$(printf '%s\n' "$_q_rv_d" | awk -F"$_q_rv_tab" '$1=="RANGE"{print $4 + 0; exit}')
   [ "${_q_rv_n:-0}" -gt "$_q_rv_after" ] || return 1
@@ -5578,7 +5578,7 @@ _q_ctx_text() {
   _q_act_tail=
   if [ -s "$_q_log" ]; then
     # shellcheck disable=SC2031 # the outer _q_limit; the earlier assignment was in a subshell
-    _q_act_tail=$(Q_CTX_V=$_q_v awk -v n="$_q_limit" '
+    _q_act_tail=$(Q_DG_VAULT=$_q_v Q_DG_PRIV=$_q_priv_dir awk -v mode=keep -f "$_q_HOME/lib/digest.awk" "$_q_log" | Q_CTX_V=$_q_v awk -v n="$_q_limit" '
       function outside(p,   bs, c) {
         bs = sprintf("%c", 92)
         if (substr(p, 1, 1) == "/") return (vault == "" || index(p, vault "/") != 1)
@@ -5604,7 +5604,7 @@ _q_ctx_text() {
         }
         for (i = s; i <= c; i++) if (keep[i]) print line[i]
       }
-    ' "$_q_log")
+    ')
   fi
   if [ -n "$_q_act_tail" ]; then
     _q_add_act "$_q_act_tail"
@@ -5614,7 +5614,7 @@ _q_ctx_text() {
     # table lists at most 15 paths inside the vault, newest first; Read
     # events do not make it.
     _q_act_head_lines=$(printf '%s' "$_q_act" | LC_ALL=C wc -l | tr -d ' ')
-    _q_act_tbl=$(Q_DG_VAULT=$_q_v awk -v ctx=1 -v maxrows=15 -f "$_q_HOME/lib/digest.awk" "$_q_log")
+    _q_act_tbl=$(Q_DG_VAULT=$_q_v Q_DG_PRIV=$_q_priv_dir awk -v ctx=1 -v maxrows=15 -f "$_q_HOME/lib/digest.awk" "$_q_log")
     [ -z "$_q_act_tbl" ] || _q_add_act "$_q_act_tbl"
   else
     _q_add_act "$(_q_msg ctx_empty)"
