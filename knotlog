@@ -510,6 +510,7 @@ usage() {
   _q_msg usage_links
   _q_msg usage_decisions
   _q_msg usage_review
+  _q_msg usage_suggest
 
   _q_msg usage_init
   _q_msg usage_install
@@ -7734,6 +7735,101 @@ _q_cmd_similar() {
 
 # ---- index ------------------------------------------------------------------
 
+_q_cmd_suggest() {
+  # knotlog suggest [--min N] [--limit N] [--project NAME] [--all] -- read-only
+  # suggestions from the session notes: mistakes that recur and notes linked
+  # together but not to each other (lib/suggest.awk). A session is one note
+  # file; evidence repeated inside one session counts once; the source paths of
+  # the distinct sessions are listed. Nothing is written to the vault, and no
+  # rule, fact or proposal is created: a suggestion becomes a proposal only when
+  # you run `knotlog propose` yourself, and a proposal you reject hides the
+  # similar suggestions (the same word-overlap check propose warns with).
+  _q_sg_min=2
+  _q_sg_lim=20
+  _q_sg_proj=
+  _q_sg_all=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --all) _q_sg_all=1; shift ;;
+      --min | --limit | --project)
+        [ "$#" -ge 2 ] || _q_die err_missing_arg 2
+        case "$1" in
+          --min)
+            case "$2" in '' | *[!0-9]* | 0* | 1 | ??????*) _q_die err_suggest_min 2 "$2" ;; esac
+            _q_sg_min=$2
+            ;;
+          --limit)
+            case "$2" in '' | *[!0-9]* | 0* | ??????*) _q_die err_limit 2 "$2" ;; esac
+            _q_sg_lim=$2
+            ;;
+          *)
+            _q_pending_token "$2" || _q_die err_pending_project 2 "$2"
+            _q_sg_proj=$2
+            ;;
+        esac
+        shift 2
+        ;;
+      *) _q_die err_unknown_flag 2 "$1" ;;
+    esac
+  done
+  _q_v=$(_q_vault)
+  [ -n "$_q_v" ] || _q_die err_no_vault
+  _q_tab=$(printf '\t')
+  _q_layout=
+  if [ -f "$_q_v/$_q_SD/config" ]; then
+    _q_layout=$(awk -F= -v k=layout '$1==k{sub(/^[^=]*=/,"");print;exit}' "$_q_v/$_q_SD/config" 2>/dev/null || true)
+  fi
+  _q_layout_ok "$_q_layout" || _q_layout=emoji
+  _q_sessions=$(awk -F"$_q_tab" '$1=="sessions"{print $2;exit}' "$_q_HOME/layout/$_q_layout.txt" 2>/dev/null || true)
+  _q_sessions_ok "$_q_sessions" || _q_die err_unsafe_write 1 "$_q_sessions"
+  _q_sg_t=$(mktemp -d "${TMPDIR:-/tmp}/knotlog-suggest-XXXXXX") || exit 1
+  trap 'rm -rf "$_q_sg_t"' EXIT HUP INT TERM
+  _q_sg_prof=$(_q_fold_prof "$_q_v")
+  : > "$_q_sg_t/list"
+  for _q_sg_f in "$_q_v/$_q_sessions"/*.md; do
+    [ -f "$_q_sg_f" ] && _q_safe_target "$_q_v" "$_q_sg_f" || continue
+    _q_sg_r=${_q_sg_f#"$_q_v"/}
+    case $_q_sg_r in *[[:cntrl:]]*) continue ;; esac
+    printf '%s\n' "$_q_sg_r" >> "$_q_sg_t/list"
+  done
+  LC_ALL=C sort "$_q_sg_t/list" > "$_q_sg_t/files"
+  : > "$_q_sg_t/res"
+  if [ -s "$_q_sg_t/files" ]; then
+    (cd "$_q_v" && SG_LIST="$_q_sg_t/files" LC_ALL=C awk -v mode=lines -f "$_q_HOME/lib/suggest.awk" </dev/null) > "$_q_sg_t/rows"
+    if [ -s "$_q_sg_t/rows" ]; then
+      # Same fold as the index and `similar`: sed profile, then ASCII lowercase.
+      # shellcheck disable=SC2018,SC2019
+      cut -f3 "$_q_sg_t/rows" | sed -f "$_q_HOME/fold/$_q_sg_prof.sed" | tr 'A-Z' 'a-z' > "$_q_sg_t/fold"
+      paste "$_q_sg_t/rows" "$_q_sg_t/fold" > "$_q_sg_t/join"
+      # shellcheck disable=SC2018,SC2019
+      _q_sg_words=$({ _q_msg suggest_words; (_q_msg_lang=en; _q_msg suggest_words); } | tr '|' '\n' | sed -f "$_q_HOME/fold/$_q_sg_prof.sed" | tr 'A-Z' 'a-z' | paste -sd'|' -)
+      SG_WORDS=$_q_sg_words SG_MIN=$_q_sg_min LC_ALL=C awk -v mode=mistake -f "$_q_HOME/lib/suggest.awk" "$_q_sg_t/join" >> "$_q_sg_t/res"
+    fi
+    if [ -f "$_q_v/$_q_SD/links.tsv" ] && _q_safe_target "$_q_v" "$_q_v/$_q_SD/links.tsv"; then
+      SG_MIN=$_q_sg_min LC_ALL=C awk -v mode=relation -f "$_q_HOME/lib/suggest.awk" "$_q_sg_t/files" "$_q_v/$_q_SD/links.tsv" >> "$_q_sg_t/res"
+    else
+      _q_msg suggest_no_links >&2
+    fi
+  fi
+  LC_ALL=C sort -t "$_q_tab" -k2,2nr -k1,1 -k4,4 "$_q_sg_t/res" > "$_q_sg_t/sorted"
+  _q_sg_shown=0
+  _q_sg_hid=0
+  while IFS=$_q_tab read -r _q_sg_k _q_sg_n _q_sg_p _q_sg_x; do
+    [ "$_q_sg_shown" -lt "$_q_sg_lim" ] || break
+    _q_sg_st=open
+    _q_sg_ids=$(_q_pending_similar "$_q_sg_proj" "$_q_sg_x" | paste -sd, -)
+    if [ -n "$_q_sg_ids" ]; then
+      _q_sg_hid=$((_q_sg_hid + 1))
+      [ "$_q_sg_all" -eq 1 ] || continue
+      _q_sg_st="rejected:$_q_sg_ids"
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$_q_sg_k" "$_q_sg_n" "$_q_sg_st" "$_q_sg_x" "$_q_sg_p"
+    _q_sg_shown=$((_q_sg_shown + 1))
+  done < "$_q_sg_t/sorted"
+  # shellcheck disable=SC2059
+  printf "$(_q_msg suggest_summary)\n" "$_q_sg_shown" "$_q_sg_hid"
+}
+
 _q_cmd_index() {
   _q_full=0
   while [ "$#" -gt 0 ]; do
@@ -9997,6 +10093,7 @@ case "$_q_cmd" in
   compact) shift; _q_cmd_compact "$@" ;;
   distill) shift; _q_cmd_distill "$@" ;;
   similar) shift; _q_cmd_similar "$@" ;;
+  suggest) shift; _q_cmd_suggest "$@" ;;
   tui) shift; _q_cmd_tui "$@" ;;
   help) shift; _q_cmd_help "$@" ;;
   *) usage; exit 2 ;;

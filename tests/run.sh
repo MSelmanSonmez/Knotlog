@@ -16014,6 +16014,88 @@ pa5_stale=0
 [ ! -d "$TMP/pa5v/.knotlog/remember.lock" ] || pa5_stale=1
 t; assert_eq "T-1820: no remember lock is left behind after the races" '0' "$pa5_stale"
 # ---- end A5 ----
+# ---- A6: read-only suggestions for repeated mistakes and relationships (T-1900..) ----
+# Depends on: mkvault, t, assert_eq, memfmt, mi18n, $TMP, $ROOT, $TAB. Synthetic data only.
+sg6() { # args... -> $SG6RC, stdout in $SG6OUT, stderr in $TMP/sg6.err
+  SG6OUT=$(cd "$TMP/sg6v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en sh "$ROOT/knotlog" "$@" </dev/null 2>"$TMP/sg6.err")
+  SG6RC=$?
+}
+sg6p() { # pending/propose: the human gate wants a terminal marker, as in A5
+  SG6POUT=$(cd "$TMP/sg6v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" "$@" </dev/null 2>&1)
+  SG6PRC=$?
+}
+sg6_rows() { printf '%s\n' "$SG6OUT" | sed '$d' | grep -v '^$'; }
+sg6_sum() { printf '%s\n' "$SG6OUT" | tail -n 1; }
+sg6_tree() { (cd "$TMP/sg6v" && find . -type f -exec cksum {} + | LC_ALL=C sort -k3); }
+mkvault sg6v
+printf 'lang=en\nlayout=en\n' > "$TMP/sg6v/.knotlog/config"
+sg6_dir=$(awk -F"$TAB" '$1=="sessions"{print $2;exit}' "$ROOT/layout/en.txt")
+mkdir -p "$TMP/sg6v/$sg6_dir"
+# Session one repeats the same mistake three times (one verbatim twice) and links Alpha and Beta twice.
+printf '# Session\n- 10:00 Forgot to run the linter before committing the change\n- 10:05 Forgot to run the linter before committing the change\n- 10:07 forgot to run linter before committing change again\n- 10:10 Linked [[Alpha]] and [[Beta]] today\n- 10:20 [[Alpha]] again with [[Beta]]\n' > "$TMP/sg6v/$sg6_dir/2026-01-01.md"
+printf '# Session\n- 09:00 Forgot to run the linter before committing the change\n- 09:30 Worked with [[Alpha]] and [[Beta]]\n' > "$TMP/sg6v/$sg6_dir/2026-01-02.md"
+# Session three repeats another mistake, but only inside itself.
+printf '# Session\n- 08:00 Fixed a bug in the parser only here\n- 08:01 Fixed a bug in the parser only here\n' > "$TMP/sg6v/$sg6_dir/2026-01-03.md"
+printf '# Alpha\n' > "$TMP/sg6v/Alpha.md"
+printf '# Beta\n' > "$TMP/sg6v/Beta.md"
+sg6 index
+sg6_src="$sg6_dir/2026-01-01.md:2;$sg6_dir/2026-01-02.md:2"
+sg6_rel="$sg6_dir/2026-01-01.md;$sg6_dir/2026-01-02.md"
+sg6_mist='Forgot to run the linter before committing the change'
+
+sg6 suggest
+t; assert_eq "T-1900: a mistake repeated across two sessions is suggested once, with the source path:line of each distinct session (same-session repeats counted once)" \
+  "mistake${TAB}2${TAB}open${TAB}$sg6_mist${TAB}$sg6_src" "$(sg6_rows | grep "^mistake")"
+t; assert_eq "T-1901: two notes linked together in two sessions but not to each other are suggested as one relationship, sources are the session notes" \
+  "relation${TAB}2${TAB}open${TAB}alpha <-> beta${TAB}$sg6_rel" "$(sg6_rows | grep "^relation")"
+t; assert_eq "T-1902: evidence found in only one session (repeated there) is not suggested; exactly two rows, exit 0, summary line" \
+  "0 2 $(memfmt en suggest_summary 2 0)" "$SG6RC $(sg6_rows | wc -l | tr -d ' ') $(sg6_sum)"
+
+sg6 suggest --min 3
+t; assert_eq "T-1903: --min 3 needs three distinct sessions: no row" "0 $(memfmt en suggest_summary 0 0)" "$(sg6_rows | wc -l | tr -d ' ') $(sg6_sum)"
+sg6 suggest --limit 1
+t; assert_eq "T-1904: --limit 1 shows one row" '1' "$(sg6_rows | wc -l | tr -d ' ')"
+
+# Rejection runs through the existing workflow: propose, then reject.
+sg6p propose --kind lesson "$sg6_mist"
+sg6_id=$(awk -F"$TAB" '$1=="P"{i=$2} END{print i}' "$TMP/sg6v/.knotlog/pending")
+sg6p pending --reject "$sg6_id"
+sg6 suggest
+t; assert_eq "T-1905: after the proposal is rejected the similar suggestion is hidden; the relationship stays; the summary counts the hidden one" \
+  "0 1 $(memfmt en suggest_summary 1 1)" "$SG6RC $(sg6_rows | wc -l | tr -d ' ') $(sg6_sum)"
+sg6 suggest --all
+t; assert_eq "T-1906: --all shows the rejected suggestion marked with the rejected proposal id" \
+  "mistake${TAB}2${TAB}rejected:$sg6_id${TAB}$sg6_mist${TAB}$sg6_src" "$(sg6_rows | grep "^mistake")"
+sg6 suggest --project other
+t; assert_eq "T-1907: rejection history is scoped by project: another project still sees the suggestion" \
+  "mistake${TAB}2${TAB}open${TAB}$sg6_mist${TAB}$sg6_src" "$(sg6_rows | grep "^mistake")"
+
+# No writes: after the propose/reject above, nothing below changes any vault file.
+sg6_mid=$(sg6_tree)
+sg6 suggest; sg6 suggest --all; sg6 suggest --min 2 --limit 5 --project other
+sg6_after=$(sg6_tree)
+t; assert_eq "T-1908: suggest never writes: every file of the vault (notes, index, pending, rules, facts) is byte for byte unchanged" 'same' \
+  "$([ "$sg6_mid" = "$sg6_after" ] && printf same || printf changed)"
+t; assert_eq "T-1909: suggest creates no proposal, rule or fact: the queue holds only the one proposal made above, closed" '1 1' \
+  "$(awk -F"$TAB" '$1=="P"{n++} END{print n+0}' "$TMP/sg6v/.knotlog/pending") $(awk -F"$TAB" '$1=="R"{n++} END{print n+0}' "$TMP/sg6v/.knotlog/pending")"
+
+sg6 suggest --min 1
+sg6_a=$SG6RC
+sg6 suggest --limit 0
+sg6_b=$SG6RC
+sg6 suggest --bogus
+sg6_c=$SG6RC
+sg6 suggest --project 'bad name'
+sg6_d=$SG6RC
+sg6 suggest --min
+t; assert_eq "T-1910: bad --min, --limit, flag, project name and a missing value exit 2" '2 2 2 2 2' "$sg6_a $sg6_b $sg6_c $sg6_d $SG6RC"
+
+# Without the link index the mistakes are still suggested and the skipped part is said on stderr.
+rm -f "$TMP/sg6v/.knotlog/links.tsv"
+sg6 suggest --project other
+t; assert_eq "T-1911: no links.tsv: mistake rows stay, no relation row, the notice goes to stderr, exit 0" "0 1 0 yes" \
+  "$SG6RC $(sg6_rows | grep -c '^mistake') $(sg6_rows | grep -c '^relation') $(grep -qxF -- "$(mi18n en suggest_no_links)" "$TMP/sg6.err" && printf yes || printf no)"
+# ---- end A6 ----
 printf '# pass %d, fail %d, skip %d\n' "$PASS" "$FAIL" "$SKIP"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0

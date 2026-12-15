@@ -953,6 +953,50 @@ Knotlog enforces the format, not the meaning.
 
 Limits: the stem is a plain five-character cut, so it helps agglutinative and inflected languages but is blind to synonyms; a text in Japanese or Chinese has no spaces to split on and is compared as a few long words.
 
+## Suggestions (`knotlog suggest`)
+
+`knotlog suggest [--min N] [--limit N] [--project NAME] [--all]` reads the
+session notes (the vault's sessions folder) and prints two kinds of suggestion.
+It is read only: it writes no vault file, no index, no proposal, no rule and no
+fact. Scratch files live under `TMPDIR` and are removed.
+
+- **`mistake`** — a bullet line that carries a mistake word (`suggest_words` in
+  `i18n/<lang>.txt`, matched on folded text, the active language plus English)
+  and whose wording recurs: lines are grouped by word overlap (Jaccard on word
+  stems, ≥ 0.5, the same idea as `knotlog similar`).
+- **`relation`** — two notes that the same sessions link to (`[[Alpha]]`,
+  `[[Beta]]` from `.knotlog/links.tsv`, so `knotlog index` must have run) but
+  that do not link to each other in either direction. Date-like targets are
+  skipped.
+
+A suggestion needs `--min N` distinct sessions (default 2). A **session is one
+note file**: evidence repeated inside one file counts once, however many lines
+it takes. Output is one row per suggestion, tab separated:
+
+```
+kind  sessions  state  text  sources
+```
+
+`sources` lists the session notes, `;`-separated (`path:line` for a mistake,
+the note path for a relation). `state` is `open`, or `rejected:IDS` with `--all`.
+
+**Rejecting a suggestion** uses the existing proposal workflow. Nothing here
+writes a rule: to act on a suggestion, queue it yourself
+(`knotlog propose --kind lesson [--project NAME] [--source NOTE.md] "text"`);
+to dismiss it, propose the same wording and `knotlog pending --reject N`. Later
+runs hide every suggestion whose wording is close to a proposal rejected in the
+same project (`--project NAME`, default: the project-less bucket) and count it
+in the summary; `--all` shows them again.
+
+Limits: sessions are told apart by file, not by an id inside the file; the mistake
+words are a short list and match substrings (`bug` also matches `debug`); a
+relation's names are the link text and note file names lowercased in ASCII, not
+resolved through titles or aliases, so a link written another way can look
+unlinked; only the first 40 distinct links of a session note are paired; the
+`--limit` cut happens before the rest of the rows are checked against rejections,
+so the hidden count covers only the rows examined. `compile` is not used: its
+concept notes are derived output and are never read as evidence.
+
 ## Honest limits
 
 - **The approval check is defence in depth, not a sandbox**: `pending --approve`/`--reject` refuse without a terminal or under an agent or hook marker, and the lessons section re-runs the secret and instruction checks, but an agent with a shell can unset the variables, fake a terminal, or append an `A` line to `.knotlog/pending` itself. The real gate is that you run the approval, in your own terminal, after reading the text.
