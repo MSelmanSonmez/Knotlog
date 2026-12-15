@@ -8,7 +8,7 @@
 # Candidate row: kind TAB path TAB line TAB source TAB ref TAB text [TAB folded]
 BEGIN {
   TAB = sprintf("%c", 9); CR = sprintf("%c", 13)
-  BUL = "^[ " TAB "]*[-*+] "; HEADF = "^[^" TAB "]*" TAB
+  BUL = "^[ " TAB "]*[-*+] "
   REL = ENVIRON["SM_REL"]
   for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i
   nw = split(ENVIRON["SM_WORDS"], wd, "|")
@@ -21,6 +21,20 @@ function clean(s) {
   gsub(TAB, " ", s); gsub(CR, " ", s); gsub(/[[:cntrl:]]/, " ", s)
   gsub(/  +/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s)
   return s
+}
+function fence_skip(s,    i,c,n,j,t) {
+  i=1; while (i<=4 && substr(s,i,1)==" ") i++
+  c=substr(s,i,1); n=0
+  if (i<=4 && (c==sprintf("%c",96) || c=="~")) { while (substr(s,i+n,1)==c) n++ }
+  if (FENCE_LEN) {
+    if (c==FENCE_CHAR && n>=FENCE_LEN) {
+      t=substr(s,i+n); gsub("[ " sprintf("%c",9) sprintf("%c",13) "]", "", t)
+      if (t=="") { FENCE_CHAR=""; FENCE_LEN=0 }
+    }
+    return 1
+  }
+  if (n>=3) { FENCE_CHAR=c; FENCE_LEN=n; return 1 }
+  return 0
 }
 # Trailing "(source: X)" -> sets SRC to X and returns the text without it.
 function strip(s,   i, j, last, t, k, p) {
@@ -47,6 +61,9 @@ function emit(kind, ln, ref, s,   t) {
 mode == "facts" && /^- / { t = $0; sub(/^- /, "", t); emit("f", FNR, "", t) }
 mode == "threads" {
   t = $0; sub(CR "$", "", t)
+  # Fenced examples can contain headings and marker lines. Ignore them using
+  # the same fence convention as the threads reader.
+  if (fence_skip(t)) next
   if (!blk) { if (index(t, "knotlog:threads:start") || index(t, "quipu:threads:start") || t == "<!-- konular:start -->") blk = 1; next }
   if (index(t, "knotlog:threads:end") || index(t, "quipu:threads:end") || t == "<!-- konular:end -->") exit
   if (index(t, "knotlog:pin:start") || index(t, "quipu:pin:start")) { pin = 1; next }
@@ -56,7 +73,8 @@ mode == "threads" {
   if (act && t ~ BUL) { sub(BUL, "", t); emit("t", FNR, "", t) }
 }
 mode == "pending" {
-  if ($1 == "P") { n++; id[n] = $2; kd[n] = $4; ln[n] = NR; t = $0; for (j = 0; j < 5; j++) sub(HEADF, "", t); tx[n] = t }
+  # Fields 7–9, when present, are project, source and hash, not lesson text.
+  if ($1 == "P") { n++; id[n] = $2; kd[n] = $4; ln[n] = NR; tx[n] = $6 }
   else if ($1 == "A") ok[$2] = 1
   else if ($1 == "R") no[$2] = 1
 }

@@ -964,11 +964,28 @@ _q_pin_extract() {
   # matches: see _q_ctx_text). $1: path to the threads file.
   # When $_q_thr_nb is 1 the context reads only the block text ($_q_thr_bt, set
   # by _q_ctx_text): a pin outside the block is outside the context too.
-  _q_pin=$( { _q_thr_emit "$1"; } | awk '
-    /<!-- (knotlog|quipu):pin:start -->/ { p = 1 }
-    p { print }
-    /<!-- (knotlog|quipu):pin:end -->/ { if (p) exit }
+  _q_pin=$( { _q_thr_emit "$1"; } | awk "$(_q_fence_awk)"'
+    {
+      line[NR]=$0; t=$0; sub(/[ \t\r]+$/, "", t); f=fence_skip(t)
+      if (!f && !p && (t=="<!-- knotlog:pin:start -->" || t=="<!-- quipu:pin:start -->")) { p=1; s=NR }
+      else if (!f && p && (t=="<!-- knotlog:pin:end -->" || t=="<!-- quipu:pin:end -->")) {
+        for (i=s; i<=NR; i++) print line[i]; exit
+      }
+    }
   ')
+}
+
+_q_without_pin() {
+  # Remove only a complete pin block outside a fenced example.
+  awk "$(_q_fence_awk)"'
+    {
+      line[NR]=$0; t=$0; sub(/[ \t\r]+$/, "", t)
+      f=fence_skip(t)
+      if (!f && !s && (t=="<!-- knotlog:pin:start -->" || t=="<!-- quipu:pin:start -->")) s=NR
+      else if (!f && s && !e && (t=="<!-- knotlog:pin:end -->" || t=="<!-- quipu:pin:end -->")) e=NR
+    }
+    END { for (i=1; i<=NR; i++) if (!e || i<s || i>e) print line[i] }
+  '
 }
 
 _q_thr_emit() {
@@ -1134,6 +1151,28 @@ _q_facts_path() {
   fi
 }
 
+# Shared Markdown fence handling for readers and writers of marked blocks.
+_q_fence_awk() {
+  cat <<'AWK'
+function fence_skip(s,    i,c,n,j,t) {
+  i=1; while (i<=4 && substr(s,i,1)==" ") i++
+  c=substr(s,i,1); n=0
+  if (i<=4 && (c==sprintf("%c",96) || c=="~")) {
+    while (substr(s,i+n,1)==c) n++
+  }
+  if (FENCE_LEN) {
+    if (c==FENCE_CHAR && n>=FENCE_LEN) {
+      t=substr(s,i+n); gsub("[ " sprintf("%c",9) sprintf("%c",13) "]", "", t)
+      if (t=="") { FENCE_CHAR=""; FENCE_LEN=0 }
+    }
+    return 1
+  }
+  if (n>=3) { FENCE_CHAR=c; FENCE_LEN=n; return 1 }
+  return 0
+}
+AWK
+}
+
 _q_blk_name() {
   # _q_blk_name KIND -- the marker word of the KIND block (rules, facts,
   # threads) as written in a vault file: `<!-- WORD:start -->` ... `<!-- WORD:end -->`.
@@ -1152,14 +1191,13 @@ _q_blk_in() {
   [ -f "$1" ] || return 1
   _q_bi_n=$(_q_blk_name "$2")
   [ -n "$_q_bi_n" ] || return 1
-  awk -v n="$_q_bi_n" -v k="$2" '
+  awk -v n="$_q_bi_n" -v k="$2" "$(_q_fence_awk)"'
     BEGIN {
       s[1] = "<!-- " n ":start -->"; e[1] = "<!-- " n ":end -->"; m = 1
       if (k == "threads") { s[2] = "<!-- knotlog:threads:start -->"; e[2] = "<!-- knotlog:threads:end -->"; s[3] = "<!-- quipu:threads:start -->"; e[3] = "<!-- quipu:threads:end -->"; m = 3 }
     }
     { t = $0; sub(/[ \t\r]+$/, "", t) }
-    t ~ /^(```|~~~)/ { fence = !fence; next }
-    fence { next }
+    fence_skip(t) { next }
     !o {
       for (i = 1; i <= m; i++) if (t == s[i]) { o = i; break }
       next
@@ -1183,11 +1221,10 @@ _q_cb_blk() {
   # pair of VAULT/CLAUDE.md, markers excluded. Prints nothing when there is no
   # such block. Always succeeds.
   if _q_cb_has "$1" "$2"; then
-    awk -v n="$(_q_blk_name "$2")" '
+    awk -v n="$(_q_blk_name "$2")" "$(_q_fence_awk)"'
       BEGIN { s = "<!-- " n ":start -->"; e = "<!-- " n ":end -->" }
       { t = $0; sub(/[ \t\r]+$/, "", t) }
-      t ~ /^(```|~~~)/ { fence = !fence; if (o) print; next }
-      fence { if (o) print; next }
+      fence_skip(t) { if (o) print; next }
       !o { if (t == s) o = 1; next }
       t == e { exit }
       { print }
@@ -1221,15 +1258,14 @@ _q_thr_blk_lines() {
   # pair of FILE, markers excluded (the same pair _q_blk_in accepted: same
   # spellings, same fence rule). Headings and text outside it print nothing.
   _q_tbl_n=$(_q_blk_name threads)
-  awk -v n="$_q_tbl_n" '
+  awk -v n="$_q_tbl_n" "$(_q_fence_awk)"'
     BEGIN {
       s[1] = "<!-- " n ":start -->"; e[1] = "<!-- " n ":end -->"
       s[2] = "<!-- knotlog:threads:start -->"; e[2] = "<!-- knotlog:threads:end -->"
       s[3] = "<!-- quipu:threads:start -->"; e[3] = "<!-- quipu:threads:end -->"
     }
     { t = $0; sub(/[ \t\r]+$/, "", t) }
-    t ~ /^(```|~~~)/ { fence = !fence; if (o) print; next }
-    fence { if (o) print; next }
+    fence_skip(t) { if (o) print; next }
     !o { for (i = 1; i <= 3; i++) if (t == s[i]) { o = i; break }; next }
     t == e[o] { exit }
     { print }
@@ -1497,7 +1533,7 @@ _q_doctor_stale_topics() {
   _q_dt_closed=$(_q_msg threads_head_closed)
   _q_dt_rows=$(Q_DOCTOR_VAULT="$_q_dt_v" awk -F"$(printf '\t')" \
     -v now="$_q_dt_now" -v active="$_q_dt_active" -v closed="$_q_dt_closed" \
-    'function mention_(s, mt,    h, c) {
+    "$(_q_fence_awk)"'function mention_(s, mt,    h, c) {
        h = 0
        while (substr(s, h + 1, 1) == "#") h++
        if (h > 0 && substr(s, h + 1, 1) == " ") {
@@ -1511,12 +1547,15 @@ _q_doctor_stale_topics() {
        if ($2 != "" && ($4 + 0) > latest[$2]) latest[$2] = $4 + 0
        if (!($1 in real)) next
        f = ENVIRON["Q_DOCTOR_VAULT"] "/" $1
-       while ((getline line < f) > 0) mention_(line, $4)
+       FENCE_CHAR=""; FENCE_LEN=0
+       while ((getline line < f) > 0) if (!fence_skip(line)) mention_(line, $4)
+       FENCE_CHAR=""; FENCE_LEN=0
        close(f)
        next
      }
      {
-       s = $0; h = 0
+       s = $0; if (fence_skip(s)) next
+       h = 0
        while (substr(s, h + 1, 1) == "#") h++
        if (h == 0 || substr(s, h + 1, 1) != " ") next
        c = substr(s, h + 2)
@@ -1554,7 +1593,7 @@ _q_doctor_untouched() {
   [ -f "$_q_du_thr" ] || return 0
   # LC_ALL=C: byte semantics in every awk, so the 40-character cut below
   # counts UTF-8 lead bytes itself instead of depending on the awk's locale.
-  _q_du_row=$(LC_ALL=C awk -v h="### $(_q_msg threads_head_active)" -v today="$(date +%Y-%m-%d)" -v max="$_q_sd" '
+  _q_du_row=$(LC_ALL=C awk -v h="### $(_q_msg threads_head_active)" -v today="$(date +%Y-%m-%d)" -v max="$_q_sd" "$(_q_fence_awk)"'
     function dn(y, m, d,    era, yoe, mp) {
       y -= (m <= 2); era = int(y / 400); yoe = y - era * 400
       mp = (m > 2) ? m - 3 : m + 9
@@ -1574,7 +1613,7 @@ _q_doctor_untouched() {
       if (today !~ "^" re "$") exit
       tn = dn(substr(today, 1, 4) + 0, substr(today, 6, 2) + 0, substr(today, 9, 2) + 0)
     }
-    { t = $0; sub(/\r$/, "", t) }
+    { t = $0; sub(/\r$/, "", t); if (fence_skip(t)) next }
     !blk { if (index(t, "knotlog:threads:start") || index(t, "quipu:threads:start") || t == "<!-- konular:start -->") blk = 1; next }
     index(t, "knotlog:threads:end") || index(t, "quipu:threads:end") || t == "<!-- konular:end -->" { exit }
     index(t, "knotlog:pin:start") || index(t, "quipu:pin:start") { pin = 1; next }
@@ -2284,7 +2323,8 @@ _q_doctor() {
     # existing target that git ignores gets the "breaks on clone" warning.
     _q_tokf=$(mktemp "${TMPDIR:-/tmp}/quipu-doctor-XXXXXX") || _q_tokf=
     if [ -n "$_q_tokf" ]; then
-      trap 'rm -f "$_q_tokf" "$_q_tokf.u" "$_q_tokf.b" "$_q_tokf.d"' EXIT HUP INT TERM
+      trap 'rm -f "$_q_tokf" "$_q_tokf.u" "$_q_tokf.b" "$_q_tokf.d"' EXIT
+      _q_trap_signals
       {
         for _q_f in "$_q_mv/AGENTS.md" "$_q_mv/CLAUDE.md"; do
           if [ -f "$_q_f" ]; then
@@ -2699,28 +2739,27 @@ _q_rotate_log() {
   # read means "not ours to rotate", never an abort that drops this row.
   _q_size=$(wc -c 2>/dev/null < "$_q_log") || return 0
   [ "$_q_size" -gt "${QUIPU_LOG_MAX:-262144}" ] || return 0
-  # Parallel captures: one rotates, the rest skip (the next capture retries).
-  # No truncate after mv: the appender's >> creates the fresh file, so a row
-  # written between mv and here is never wiped.
+  # Keep the previous generation until remember has consumed it. Captures
+  # and remember take the same rotation lock while moving or reading logs.
   _q_rl_lock="$_q_v/$_q_SD/rotate.lock"
-  if ! mkdir "$_q_rl_lock" 2>/dev/null; then
-    # A lock whose owner died would stop rotation for good: clear it.
-    # shortcut: clearing can race a brand-new owner and allow one extra mv (older .1 rows lost), upgrade if that is ever seen.
-    _q_rl_pid=$(cat "$_q_rl_lock/pid" 2>/dev/null || true)
-    if [ -n "$_q_rl_pid" ] && ! kill -0 "$_q_rl_pid" 2>/dev/null; then
-      rm -f "$_q_rl_lock/pid"
-      rmdir "$_q_rl_lock" 2>/dev/null || true
-    fi
-    return 0
-  fi
-  printf '%s\n' "$$" > "$_q_rl_lock/pid"
-  # Re-check under the lock: an earlier owner may have rotated already.
+  _q_remember_lock_acquire "$_q_rl_lock" remember_busy || return 0
   _q_size=$(wc -c 2>/dev/null < "$_q_log") || _q_size=0
-  if [ "$_q_size" -gt "${QUIPU_LOG_MAX:-262144}" ]; then
-    mv -f "$_q_log" "$_q_log.1"
+  _q_rl_ok=1
+  if [ -s "$_q_log.1" ]; then
+    _q_rl_ok=0
+    if [ -s "$_q_v/$_q_SD/remembered" ]; then
+      _q_rl_ok=$(awk '
+        FILENAME == ARGV[1] { wm = $0; next }
+        FILENAME == ARGV[2] { last = $0; next }
+        FILENAME == ARGV[3] && $0 == wm { found = 1 }
+        END { print (found || (wm != "" && wm == last)) ? 1 : 0 }
+      ' "$_q_v/$_q_SD/remembered" "$_q_log.1" "$_q_log") || _q_rl_ok=0
+    fi
   fi
-  rm -f "$_q_rl_lock/pid"
-  rmdir "$_q_rl_lock" 2>/dev/null || true
+  if [ "$_q_size" -gt "${QUIPU_LOG_MAX:-262144}" ] && [ "$_q_rl_ok" -eq 1 ]; then
+    mv -f "$_q_log" "$_q_log.1" || { _q_remember_lock_release "$_q_rl_lock"; return 1; }
+  fi
+  _q_remember_lock_release "$_q_rl_lock"
 }
 
 # B-K4 (b): true when $1 is a scratch/temp path that will be meaningless
@@ -2807,11 +2846,11 @@ _q_cmd_capture() {
     # H-3 + DZ-2: changed tracked files only when HEAD exists; an unborn HEAD
     # would make `git diff --name-only HEAD` exit 128 and trip `set -eu`.
     if (cd "$_q_v" && git rev-parse --verify --quiet HEAD >/dev/null 2>&1); then
-      _q_ch=$( (cd "$_q_v" && git diff --name-only HEAD 2>/dev/null) )
+      _q_ch=$( (cd "$_q_v" && git -c core.quotepath=false diff --relative --name-only HEAD 2>/dev/null) )
     else
       _q_ch=""
     fi
-    _q_un=$( (cd "$_q_v" && git ls-files --others --exclude-standard 2>/dev/null) )
+    _q_un=$( (cd "$_q_v" && git -c core.quotepath=false ls-files --others --exclude-standard 2>/dev/null) )
     # H-4 + DZ-3: single .md filter (stdin -> stdout).
     _q_md=$( { printf '%s\n' "$_q_ch"; printf '%s\n' "$_q_un"; } | _q_md_filter )
     # H-8: nothing changed -> silent success (H-7: stdout stays empty).
@@ -5182,7 +5221,8 @@ _q_update_apply_tarball() {
   _q_update_trampoline
   _q_update_legacy_backups
   mkdir -p -- "$_q_up_staging/src" || _q_die err_update_staging_mkdir 2 "$_q_up_staging"
-  trap 'rm -rf -- "$_q_up_staging"' EXIT HUP INT TERM
+  trap 'rm -rf -- "$_q_up_staging"' EXIT
+  _q_trap_signals
 
   if ! _q_update_download "$1" "$_q_up_staging/tarball" || [ ! -s "$_q_up_staging/tarball" ]; then
     _q_die err_update_download_failed 2 "$1"
@@ -5221,7 +5261,8 @@ _q_update_apply_tarball() {
   # failed second mv) must put the previous checkout back in place, not leave
   # only a backup behind: if $_q_HOME is gone and .knotlog-previous exists, move
   # it back; then drop the staging dir as before.
-  trap '[ -e "$_q_HOME" ] || [ ! -e "$_q_up_backup" ] || mv -- "$_q_up_backup" "$_q_HOME"; rm -rf -- "$_q_up_staging"' EXIT HUP INT TERM
+  trap '[ -e "$_q_HOME" ] || [ ! -e "$_q_up_backup" ] || mv -- "$_q_up_backup" "$_q_HOME"; rm -rf -- "$_q_up_staging"' EXIT
+  _q_trap_signals
   mv -- "$_q_HOME" "$_q_up_backup" || { _q_update_unrotate; _q_die err_update_swap_failed 2 "$_q_HOME"; }
   mv -- "$_q_up_src_dir" "$_q_HOME" || _q_die err_update_swap_failed 2 "$_q_up_src_dir"
   rm -rf -- "$_q_up_staging"
@@ -5381,7 +5422,8 @@ _q_rollback_tarball() {
   # swap): the backup is then the only complete copy, so it goes straight
   # back into place with nothing to move aside.
   if [ -e "$_q_HOME" ]; then
-    trap '[ -e "$_q_HOME" ] || [ ! -e "$_q_ro_tmp" ] || mv -- "$_q_ro_tmp" "$_q_HOME"' EXIT HUP INT TERM
+    trap '[ -e "$_q_HOME" ] || [ ! -e "$_q_ro_tmp" ] || mv -- "$_q_ro_tmp" "$_q_HOME"' EXIT
+    _q_trap_signals
     mv -- "$_q_HOME" "$_q_ro_tmp" || _q_die err_rollback_move_failed 2 "$_q_HOME"
   fi
   mv -- "$_q_up_backup" "$_q_HOME" || _q_die err_rollback_move_failed 2 "$_q_up_backup"
@@ -5797,11 +5839,7 @@ $_q_rul_h
     _q_thr=$( {
       printf '%s\n' "$_q_marker"
       printf '%s\n' "$_q_hdr"
-      _q_thr_emit "$_q_thr_p" | awk '
-        /<!-- (knotlog|quipu):pin:start -->/ { p = 1 }
-        p { if (/<!-- (knotlog|quipu):pin:end -->/) { p = 0 }; next }
-        { print }
-      '
+      _q_thr_emit "$_q_thr_p" | _q_without_pin
     } | LC_ALL=C awk -v budget="$_q_budget" -v nbudget="$_q_nbudget" -v nmin="$_q_dropsz" -v dfmt="$_q_dropfmt" '
       NR == 1 { m = $0; next }
       { line[++cnt] = $0; total += length($0) + 1 }
@@ -5956,7 +5994,7 @@ _q_checkpoint_due() {
   esac
 
   if (cd "$_q_cd_v" && git rev-parse --verify --quiet HEAD >/dev/null 2>&1); then
-    _q_cd_ch=$(git -C "$_q_cd_v" -c core.quotepath=false diff --name-only HEAD 2>/dev/null || true)
+    _q_cd_ch=$(git -C "$_q_cd_v" -c core.quotepath=false diff --relative --name-only HEAD 2>/dev/null || true)
     while IFS= read -r _q_cd_y || [ -n "$_q_cd_y" ]; do
       [ -n "$_q_cd_y" ] || continue
       [ -f "$_q_cd_v/$_q_cd_y" ] || continue
@@ -6039,7 +6077,7 @@ _q_ctx_query_find() {
     _q_qf_bad=$(LC_ALL=C find . \( -name .git -o -name .knotlog -o -name .quipu -o -name node_modules \) -prune -o \( -type d -o \( -type f -name '*.md' \) \) -name '*[[:cntrl:]]*' -print) || exit 1
     [ -z "$_q_qf_bad" ] || exit 9
     _q_qf_files=$(_q_mdlist) || exit 1
-    _q_qf_scan=$(printf '%s\n' "$_q_qf_files" | KL_Q_ASOF=$_q_qy_d KL_Q_PROJECT=$_q_qy_p KL_Q_MACHINE=$_q_qy_m LC_ALL=C awk -v mode=scan -f "$_q_HOME/lib/query.awk") || exit $?
+    _q_qf_scan=$(printf '%s\n' "$_q_qf_files" | Q_PRIVATE_DIR=$_q_priv_dir KL_Q_ASOF=$_q_qy_d KL_Q_PROJECT=$_q_qy_p KL_Q_MACHINE=$_q_qy_m LC_ALL=C awk -v mode=scan -f "$_q_HOME/lib/query.awk") || exit $?
     _q_qf_s=
     _q_qf_r=
     case "$_q_qf_scan" in
@@ -6071,13 +6109,13 @@ _q_ctx_query_find() {
     # paths and, for the scoring pass, the df summary the counting pass wrote
     # to standard output. idxfile=/dev/null: the substring fallback's second
     # read of index.tsv would count rows that are not eligible.
-    _q_qf_df=$(printf '%s\n' "$_q_qf_elig" | awk -v mode=bm25count -v terms="$_q_qf_terms" \
+    _q_qf_df=$(printf '%s\n' "$_q_qf_elig" | Q_PRIVATE_DIR=$_q_priv_dir awk -v mode=bm25count -v terms="$_q_qf_terms" \
       -v showall=0 -v idxfile=/dev/null -v dfout=/dev/stdout \
       -v blocksfile="$_q_qf_bf" -v stem_mode="$_q_qf_stem" -v syn_file="$_q_qf_synf" \
       -f "$_q_HOME/lib/query.awk" -f "$_q_HOME/lib/stem.awk" -f "$_q_HOME/lib/search.awk" \
       - "$_q_SD/index.tsv" "$_q_qf_bf") || exit 1
     [ -n "$_q_qf_df" ] || exit 0
-    _q_qf_rows=$({ printf '%s\n' "$_q_qf_elig"; printf '%s\n' "$_q_qf_df"; } | awk -v mode=bm25score -v terms="$_q_qf_terms" \
+    _q_qf_rows=$({ printf '%s\n' "$_q_qf_elig"; printf '%s\n' "$_q_qf_df"; } | Q_PRIVATE_DIR=$_q_priv_dir awk -v mode=bm25score -v terms="$_q_qf_terms" \
       -v brief=0 -v snip=120 -v showall=0 \
       -v blocksfile="$_q_qf_bf" -v blocks="$_q_qf_blk" -v stem_mode="$_q_qf_stem" -v syn_file="$_q_qf_synf" \
       -f "$_q_HOME/lib/query.awk" -f "$_q_HOME/lib/stem.awk" -f "$_q_HOME/lib/search.awk" \
@@ -6656,18 +6694,30 @@ ${_q_text}"
     for _q_f in AGENTS.md CLAUDE.md; do
       _q_safe_target "$_q_v" "$_q_v/$_q_f" || _q_die err_unsafe_write 1 "$_q_f"
     done
-    : >> "$_q_v/AGENTS.md"
-    : >> "$_q_v/CLAUDE.md"
-    _q_ctx_body="$_q_v/$_q_SD/context-body.tmp"
-    printf '%s' "$_q_text_ag" > "$_q_ctx_body"
+    _q_br_lock="$_q_v/$_q_SD/bridge.lock"
+    _q_remember_lock_acquire "$_q_br_lock" note_busy || exit 1
+    _q_br_body="$_q_v/$_q_SD/context-body.$$.tmp"
+    _q_br_ag="$_q_v/$_q_SD/agents.$$.tmp"
+    _q_br_cl="$_q_v/$_q_SD/claude.$$.tmp"
+    # shellcheck disable=SC2329 # called by the EXIT trap
+    _q_bridge_cleanup() {
+      rm -f "$_q_br_body" "$_q_br_ag" "$_q_br_cl"
+      _q_remember_lock_release "$_q_br_lock"
+    }
+    trap '_q_bridge_cleanup' EXIT
+    _q_trap_signals
+    : >> "$_q_v/AGENTS.md" || _q_die err_note_write 1 AGENTS.md
+    : >> "$_q_v/CLAUDE.md" || _q_die err_note_write 1 CLAUDE.md
+    cp -p "$_q_v/AGENTS.md" "$_q_br_ag" || _q_die err_note_write 1 AGENTS.md
+    cp -p "$_q_v/CLAUDE.md" "$_q_br_cl" || _q_die err_note_write 1 CLAUDE.md
+    printf '%s' "$_q_text_ag" > "$_q_br_body" || _q_die err_note_write 1 bridge
     awk -v start='<!-- knotlog:context:start -->' -v end='<!-- knotlog:context:end -->' \
-      -f "$_q_HOME/lib/block.awk" "$_q_v/AGENTS.md" < "$_q_ctx_body" > "$_q_v/$_q_SD/agents.tmp" \
-      && mv "$_q_v/$_q_SD/agents.tmp" "$_q_v/AGENTS.md"
-    printf '%s' "$_q_text" > "$_q_ctx_body"
+      -f "$_q_HOME/lib/block.awk" "$_q_v/AGENTS.md" < "$_q_br_body" > "$_q_br_ag" || _q_die err_note_write 1 AGENTS.md
+    printf '%s' "$_q_text" > "$_q_br_body" || _q_die err_note_write 1 bridge
     awk -v start='<!-- knotlog:context:start -->' -v end='<!-- knotlog:context:end -->' \
-      -f "$_q_HOME/lib/block.awk" "$_q_v/CLAUDE.md" < "$_q_ctx_body" > "$_q_v/$_q_SD/claude.tmp" \
-      && mv "$_q_v/$_q_SD/claude.tmp" "$_q_v/CLAUDE.md"
-    rm -f "$_q_ctx_body"
+      -f "$_q_HOME/lib/block.awk" "$_q_v/CLAUDE.md" < "$_q_br_body" > "$_q_br_cl" || _q_die err_note_write 1 CLAUDE.md
+    mv "$_q_br_ag" "$_q_v/AGENTS.md" || _q_die err_note_write 1 AGENTS.md
+    mv "$_q_br_cl" "$_q_v/CLAUDE.md" || _q_die err_note_write 1 CLAUDE.md
     _q_msg bridge_updated
     exit 0
   fi
@@ -6683,50 +6733,49 @@ ${_q_text}"
 # ---- remember ---------------------------------------------------------------
 
 _q_remember_lock_acquire() {
-  # _q_remember_lock_acquire LOCKDIR BUSY_KEY — take the remember lock and
-  # write $$ to LOCKDIR/pid. Returns 0 when acquired; after the bounded wait it
-  # warns with BUSY_KEY and returns 1, leaving the decision to exit to the caller.
-  # The owner is whoever creates LOCKDIR/pid under noclobber (O_EXCL): mkdir's
-  # status alone is not atomic everywhere -- uutils mkdir (Ubuntu 26.04's
-  # default) exits 0 when a racing process made the directory between its
-  # exists() check and mkdir(2), so two callers both "won" the lock.
+  # The pid file is created with noclobber because some mkdir implementations
+  # report success even when a competing caller created the directory.
+  # Never remove a foreign or ownerless lock: checking its pid and removing
+  # it are separate operations, so another owner could acquire it in between.
   _q_rla_lock=$1
   _q_rla_wait=0
-  # Re-entry: a pid file that already names this process means this process
-  # holds the lock (`pending --approve` takes it first, then the note writer
-  # asks again). Nobody else writes our pid there, so this never shares a lock.
-  if [ -r "$_q_rla_lock/pid" ] && [ "$(cat "$_q_rla_lock/pid" 2>/dev/null || true)" = "$$" ]; then
-    return 0
-  fi
+  _q_lock_nl='
+'
+  # A pid alone is insufficient for re-entry because operating systems reuse
+  # pids. Only re-enter locks acquired by this shell.
+  case "${_q_held_locks:-}" in
+    *"$_q_lock_nl$_q_rla_lock$_q_lock_nl"*)
+      [ -r "$_q_rla_lock/pid" ] && [ "$(cat "$_q_rla_lock/pid" 2>/dev/null || true)" = "$$" ] && return 0
+      _q_warn "$2"
+      return 1
+      ;;
+  esac
   while :; do
     if mkdir "$_q_rla_lock" 2>/dev/null; then
-      (set -C; printf '%s\n' "$$" > "$_q_rla_lock/pid") 2>/dev/null && return 0
-      # The write failed. With a pid file there, another caller owns the lock
-      # (the uutils race above); without one it failed for another reason
-      # (ENOSPC, EACCES, an AV lock) and the empty directory is ours: remove it,
-      # or it never goes stale and every later caller reports busy. rmdir
-      # refuses a directory whose owner has written its pid meanwhile; one
-      # that has not yet only fails its write and retries.
-      [ -e "$_q_rla_lock/pid" ] || rmdir "$_q_rla_lock" 2>/dev/null || true
+      if (set -C; printf '%s\n' "$$" > "$_q_rla_lock/pid") 2>/dev/null; then
+        _q_held_locks="${_q_held_locks:-}$_q_lock_nl$_q_rla_lock$_q_lock_nl"
+        return 0
+      fi
     fi
-    # Recover a lock left by a process that was killed, but never steal a
-    # live owner's lock.  The bounded wait keeps hook shutdown responsive.
     _q_rla_pid=
     if [ -r "$_q_rla_lock/pid" ]; then
       _q_rla_pid=$(cat "$_q_rla_lock/pid" 2>/dev/null || true)
     fi
-    if [ -n "$_q_rla_pid" ] && ! kill -0 "$_q_rla_pid" 2>/dev/null; then
-      # shortcut: a third caller that takes the lock between the read above and this rm loses it to us; needs three overlapping writers, upgrade if that is ever seen.
-      rm -f "$_q_rla_lock/pid"
-      rmdir "$_q_rla_lock" 2>/dev/null || true
-      continue
-    fi
+    case "$_q_rla_pid" in
+      ''|*[!0-9]*|0) : ;;
+      *)
+        if ! kill -0 "$_q_rla_pid" 2>/dev/null; then
+          _q_warn "$2"
+          printf 'knotlog: lock %s may be stale (pid %s). Verify no Knotlog process is using it before removing its pid file and directory.\n' "$_q_rla_lock" "$_q_rla_pid" >&2
+          return 1
+        fi
+        ;;
+    esac
     if [ "$_q_rla_wait" -ge 50 ]; then
-      # A skipped transaction is safe to retry because the watermark is
-      # advanced only after the session and pointer writes succeed.  Surface
-      # the skip to standalone callers; hooks keep rc=0 so a SessionStart or
-      # SessionEnd chain can continue to its context/index step.
       _q_warn "$2"
+      if [ -d "$_q_rla_lock" ] && [ -z "$_q_rla_pid" ]; then
+        printf 'knotlog: lock %s has no readable pid. Verify no Knotlog process is using it before removing the directory.\n' "$_q_rla_lock" >&2
+      fi
       return 1
     fi
     sleep 0.1
@@ -6734,19 +6783,35 @@ _q_remember_lock_acquire() {
   done
 }
 
+# All cleanup runs on EXIT. Signals must terminate before releasing a lock.
+_q_trap_signals() {
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+
+_q_remember_lock_release() {
+  # Release only a lock acquired by this shell. Once pid is unlinked,
+  # rmdir cannot remove a directory that already contains a new owner's pid.
+  case "${_q_held_locks:-}" in
+    *"$_q_lock_nl$1$_q_lock_nl"*) : ;;
+    *) return 0 ;;
+  esac
+  if [ -r "$1/pid" ] && [ "$(cat "$1/pid" 2>/dev/null || true)" = "$$" ]; then
+    rm -f "$1/pid"
+    rmdir "$1" 2>/dev/null || true
+  fi
+  _q_rl_pre=${_q_held_locks%%"$_q_lock_nl$1$_q_lock_nl"*}
+  _q_rl_post=${_q_held_locks#*"$_q_lock_nl$1$_q_lock_nl"}
+  _q_held_locks="$_q_rl_pre$_q_lock_nl$_q_rl_post"
+}
+
 _q_reflect_scaffold() {
   # _q_reflect_scaffold FILE — append the empty reflection block skeleton.
   # Callers check for the start marker first; this never inspects FILE.
-  {
-    printf '%s\n' '<!-- knotlog:reflect:start -->'
-    printf '### %s\n' "$(_q_msg reflect_head_what)"
-    printf '%s\n' ''
-    printf '### %s\n' "$(_q_msg reflect_head_where)"
-    printf '%s\n' ''
-    printf '### %s\n' "$(_q_msg reflect_head_threads)"
-    printf '%s\n' ''
-    printf '%s\n' '<!-- knotlog:reflect:end -->'
-  } >> "$1"
+  printf '%s\n' '<!-- knotlog:reflect:start -->' "### $(_q_msg reflect_head_what)" '' \
+    "### $(_q_msg reflect_head_where)" '' "### $(_q_msg reflect_head_threads)" '' \
+    '<!-- knotlog:reflect:end -->' >> "$1"
 }
 
 _q_cmd_remember() {
@@ -6798,18 +6863,34 @@ _q_cmd_remember() {
   _q_body=
   _q_remember_cleanup() {
     [ -z "${_q_body:-}" ] || rm -f "$_q_body"
-    rm -f "$_q_lock/pid"
-    rmdir "$_q_lock" 2>/dev/null || true
+    [ -z "${_q_rot_lock:-}" ] || _q_remember_lock_release "$_q_rot_lock"
+    _q_remember_lock_release "$_q_lock"
   }
-  trap '_q_remember_cleanup' EXIT HUP INT TERM
+  trap '_q_remember_cleanup' EXIT
+  _q_trap_signals
 
-  # Slice: the lines AFTER the last occurrence of the watermark line (C-7).
-  # The watermark is user data, so it flows via a file argument, never -v.
-  if [ -s "$_q_wm" ]; then
-    _q_slice=$(awk 'NR == 1 { wm = $0; next } { if ($0 == wm) last = NR; line[NR] = $0 } END { if (last) { for (i = last + 1; i <= NR; i++) print line[i] } else { for (i = 2; i <= NR; i++) print line[i] } }' "$_q_wm" "$_q_log")
-  else
-    _q_slice=$(cat "$_q_log" 2>/dev/null || true)
+  # Snapshot both generations under the rotation lock. A watermark may
+  # belong to .1, or may already have been removed by a safe rotation.
+  _q_rot_lock="$_q_v/$_q_SD/rotate.lock"
+  _q_remember_lock_acquire "$_q_rot_lock" remember_busy || exit 1
+  set --
+  [ ! -f "$_q_log.1" ] || set -- "$@" "$_q_log.1"
+  [ ! -f "$_q_log" ] || set -- "$@" "$_q_log"
+  _q_slice=
+  if [ "$#" -gt 0 ]; then
+    if [ -s "$_q_wm" ]; then
+      # The watermark is data, so read it from a file rather than -v.
+      _q_slice=$(awk '
+        FILENAME == ARGV[1] { wm = $0; next }
+        { if ($0 == wm) last = NR; line[NR] = $0 }
+        END { for (i = last ? last + 1 : 2; i <= NR; i++) if (i in line) print line[i] }
+      ' "$_q_wm" "$@") || _q_die err_note_write 1 "$_q_log"
+    else
+      _q_slice=$(cat "$@") || _q_die err_note_write 1 "$_q_log"
+    fi
   fi
+  _q_remember_lock_release "$_q_rot_lock"
+  _q_rot_lock=
 
   if [ -z "$_q_slice" ]; then
     _q_msg remember_empty
@@ -6856,16 +6937,25 @@ _q_cmd_remember() {
     printf '%s\n' "$_q_digest" | awk -F"$_q_tab" 'BEGIN{OFS=sprintf("%c",9)} $1=="FILE"{print $2, $3}' | sort -t "$_q_tab" -k2,2nr | head -n "$_q_limit" | while IFS="$_q_tab" read -r _q_p _q_c; do
       printf '  - %2d  %s\n' "$_q_c" "$_q_p"
     done
-  } > "$_q_body"
+  } > "$_q_body" || _q_die err_note_write 1 "$_q_rel"
 
   if [ "$_q_dry" -eq 1 ]; then
     cat "$_q_body"
     exit 0
   fi
 
+  # Validate every destination before the first append. A rejected later
+  # destination must not cause the same digest to be appended on each retry.
+  _q_threads_f=$(_q_threads_path "$_q_v")
+  _q_ls_f=$(_q_session_file "$_q_v")
   _q_safe_target "$_q_v" "$_q_v/$_q_rel" || _q_die err_unsafe_write 1 "$_q_rel"
-  mkdir -p "$_q_v/$_q_sessions"
-  cat "$_q_body" >> "$_q_v/$_q_rel"
+  _q_safe_target "$_q_v" "$_q_threads_f" || _q_die err_unsafe_write 1 "$_q_threads_f"
+  if ! _q_ses_hand "$_q_ls_f"; then
+    _q_safe_target "$_q_v" "$_q_ls_f" || _q_die err_unsafe_write 1 "$_q_ls_f"
+  fi
+  _q_safe_target "$_q_v" "$_q_wm" || _q_die err_unsafe_write 1 "$_q_wm"
+  mkdir -p "$_q_v/$_q_sessions" || _q_die err_note_write 1 "$_q_rel"
+  cat "$_q_body" >> "$_q_v/$_q_rel" || _q_die err_note_write 1 "$_q_rel"
 
   # FAZ 8 (Y-1): reflection block, appended ONLY when absent. Detection is the
   # marker's existence (awk index, per spec); a present block is never touched
@@ -6873,7 +6963,7 @@ _q_cmd_remember() {
   # is NOT used here — it replaces block content, which would erase what the
   # model wrote. The insertion is a plain append; append-only stays intact.
   if ! awk 'index($0, "knotlog:reflect:start") || index($0, "quipu:reflect:start") { found = 1 } END { exit !found }' "$_q_v/$_q_rel"; then
-    _q_reflect_scaffold "$_q_v/$_q_rel"
+    _q_reflect_scaffold "$_q_v/$_q_rel" || _q_die err_note_write 1 "$_q_rel"
   fi
 
   # FAZ 16 (AD-1/AD-2): Threads.md scaffold, same discipline as the reflect
@@ -6892,25 +6982,23 @@ _q_cmd_remember() {
   # Resolve once: the path must not change between the existence check and the
   # mv below, or a freshly created file would be written back under the other
   # name and the scaffold would land in a second, empty file.
-  _q_threads_f=$(_q_threads_path "$_q_v")
-  _q_safe_target "$_q_v" "$_q_threads_f" || _q_die err_unsafe_write 1 "$_q_threads_f"
-  [ -f "$_q_threads_f" ] || : > "$_q_threads_f"
-  if ! awk 'index($0, "knotlog:threads:start") || index($0, "quipu:threads:start") { found = 1 } END { exit !found }' "$_q_threads_f" \
-    && ! _q_blk_in "$_q_threads_f" threads; then
-    {
-      printf '%s\n' '<!-- knotlog:threads:start -->'
-      printf '### %s\n' "$(_q_msg threads_head_active)"
-      printf '%s\n' ''
-      printf '### %s\n' "$(_q_msg threads_head_closed)"
-      printf '%s\n' ''
-      printf '%s\n' '<!-- knotlog:threads:end -->'
+  [ -f "$_q_threads_f" ] || : > "$_q_threads_f" || _q_die err_note_write 1 "$_q_threads_f"
+  if ! awk "$(_q_fence_awk)"'
+    { t=$0; sub(/[ \t\r]+$/, "", t); if (fence_skip(t)) next }
+    t=="<!-- knotlog:threads:start -->" || t=="<!-- quipu:threads:start -->" || t=="<!-- konular:start -->" { found=1; exit }
+    END { exit !found }
+  ' "$_q_threads_f"; then
+    cp -p "$_q_threads_f" "$_q_v/$_q_SD/threads.tmp" || _q_die err_note_write 1 "$_q_threads_f"
+    if ! {
+      printf '%s\n' '<!-- knotlog:threads:start -->' "### $(_q_msg threads_head_active)" '' \
+        "### $(_q_msg threads_head_closed)" '' '<!-- knotlog:threads:end -->' &&
       cat "$_q_threads_f"
-    } > "$_q_v/$_q_SD/threads.tmp" && mv "$_q_v/$_q_SD/threads.tmp" "$_q_threads_f"
+    } > "$_q_v/$_q_SD/threads.tmp" || ! mv "$_q_v/$_q_SD/threads.tmp" "$_q_threads_f"; then
+      _q_die err_note_write 1 "$_q_threads_f"
+    fi
   fi
 
   _q_ls_body="$_q_day · $_q_count $(_q_msg remember_events) · $_q_rel"
-  _q_ls_f=$(_q_session_file "$_q_v")
-  _q_safe_target "$_q_v" "$_q_ls_f" || _q_die err_unsafe_write 1 "$_q_ls_f"
   if _q_ses_hand "$_q_ls_f"; then
     # Son-Oturum.md is the user's own, in any format, and remember never
     # writes it: no pointer block, no card, not even an empty-file touch --
@@ -6919,20 +7007,27 @@ _q_cmd_remember() {
     # The day's session note above and the watermark below are unaffected.
     :
   else
-  : >> "$_q_ls_f"
+  : >> "$_q_ls_f" || _q_die err_note_write 1 "$_q_ls_f"
+  cp -p "$_q_ls_f" "$_q_v/$_q_SD/lastsession.tmp" || _q_die err_note_write 1 "$_q_ls_f"
   if [ -n "$_q_sid" ]; then
     # Per-session handoff card (lib/card.awk): this session's card only,
     # replaced by id8 and moved to the bottom. An old marked block is left
     # exactly as it is (nothing is migrated); only id-less runs still update it.
     _q_sid_id=${_q_sid%%"$_q_tab"*}
     _q_sid_cl=${_q_sid#*"$_q_tab"}
-    printf '%s\n' "$_q_ls_body" | awk -v tail=" · $_q_sid_id" -v head="## $_q_day $_q_now · $_q_sid_cl · $_q_sid_id" -f "$_q_HOME/lib/card.awk" "$_q_ls_f" > "$_q_v/$_q_SD/lastsession.tmp" && mv "$_q_v/$_q_SD/lastsession.tmp" "$_q_ls_f"
+    if ! printf '%s\n' "$_q_ls_body" | awk -v tail=" · $_q_sid_id" -v head="## $_q_day $_q_now · $_q_sid_cl · $_q_sid_id" -f "$_q_HOME/lib/card.awk" "$_q_ls_f" > "$_q_v/$_q_SD/lastsession.tmp"; then
+      _q_die err_note_write 1 "$_q_ls_f"
+    fi
+    mv "$_q_v/$_q_SD/lastsession.tmp" "$_q_ls_f" || _q_die err_note_write 1 "$_q_ls_f"
   else
-    printf '%s\n' "$_q_ls_body" | awk -f "$_q_HOME/lib/block.awk" "$_q_ls_f" > "$_q_v/$_q_SD/lastsession.tmp" && mv "$_q_v/$_q_SD/lastsession.tmp" "$_q_ls_f"
+    if ! printf '%s\n' "$_q_ls_body" | awk -f "$_q_HOME/lib/block.awk" "$_q_ls_f" > "$_q_v/$_q_SD/lastsession.tmp"; then
+      _q_die err_note_write 1 "$_q_ls_f"
+    fi
+    mv "$_q_v/$_q_SD/lastsession.tmp" "$_q_ls_f" || _q_die err_note_write 1 "$_q_ls_f"
   fi
   fi
 
-  printf '%s\n' "$_q_last" > "$_q_wm"
+  printf '%s\n' "$_q_last" > "$_q_wm" || _q_die err_note_write 1 "$_q_wm"
 
   # B2: SessionEnd cannot reach the model, so a due review ask waits in
   # .knotlog/needs_review for the next `context --json SessionStart`; the
@@ -7090,8 +7185,7 @@ _q_lessons_build() {
       for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i
       lab["lesson"] = "lesson"; lab["fix"] = "fix"; lab["skill"] = "skill candidate"
     }
-    $1 == "P" { n++; id[n] = $2; kd[n] = $4; ts[n] = substr($3, 1, 10); t = $0
-      for (j = 0; j < 5; j++) sub(/^[^\t]*\t/, "", t); tx[n] = t }
+    $1 == "P" { n++; id[n] = $2; kd[n] = $4; ts[n] = substr($3, 1, 10); tx[n] = $6 }
     $1 == "A" { ok[$2] = 1 }
     $1 == "R" { no[$2] = 1 }
     END {
@@ -7255,10 +7349,10 @@ _q_note_thread_write() {
   _q_nt_line="$_q_nt_v/$_q_SD/thread.line"
   _q_nt_cleanup() {
     rm -f "$_q_nt_tmp" "$_q_nt_line"
-    rm -f "$_q_nt_lock/pid"
-    rmdir "$_q_nt_lock" 2>/dev/null || true
+    _q_remember_lock_release "$_q_nt_lock"
   }
-  trap '_q_nt_cleanup' EXIT HUP INT TERM
+  trap '_q_nt_cleanup' EXIT
+  _q_trap_signals
   _q_note_expect_check "$_q_nt_tp" "${_q_nt_tp#"$_q_nt_v"/}"
 
   # Insertion point: the line after the last non-blank line of the active
@@ -7267,29 +7361,29 @@ _q_note_thread_write() {
   # insertion point falls inside the pin block (pin start < point <= pin end).
   _q_nt_head=$(_q_msg threads_head_active)
   _q_nt_rc=0
-  _q_nt_anchor=$(awk -v h="### $_q_nt_head" '
-    { line[NR] = $0 }
+  _q_nt_anchor=$(awk -v h="### $_q_nt_head" "$(_q_fence_awk)"'
+    {
+      line[NR] = $0; t = $0; sub(/[ \t\r]+$/, "", t); text[NR] = t
+      skip[NR] = fence_skip(t)
+    }
     END {
       s = 0
-      for (i = 1; i <= NR; i++) { t = line[i]; sub(/[ \t\r]+$/, "", t); if (index(line[i], "knotlog:threads:start") || index(line[i], "quipu:threads:start") || t == "<!-- konular:start -->") { s = i; break } }
+      for (i = 1; i <= NR; i++) if (!skip[i] && (text[i] == "<!-- knotlog:threads:start -->" || text[i] == "<!-- quipu:threads:start -->" || text[i] == "<!-- konular:start -->")) { s = i; break }
       if (s == 0) exit 1
       e = 0
-      for (i = s + 1; i <= NR; i++) { t = line[i]; sub(/[ \t\r]+$/, "", t); if (index(line[i], "knotlog:threads:end") || index(line[i], "quipu:threads:end") || t == "<!-- konular:end -->") { e = i; break } }
+      for (i = s + 1; i <= NR; i++) if (!skip[i] && (text[i] == "<!-- knotlog:threads:end -->" || text[i] == "<!-- quipu:threads:end -->" || text[i] == "<!-- konular:end -->")) { e = i; break }
       if (e == 0) exit 1
       a = 0
-      for (i = s + 1; i < e; i++) {
-        t = line[i]; sub(/\r$/, "", t)
-        if (t == h) { a = i; break }
-      }
+      for (i = s + 1; i < e; i++) if (!skip[i] && text[i] == h) { a = i; break }
       if (a == 0) exit 1
       last = a
       for (i = a + 1; i < e; i++) {
-        if (line[i] ~ /^#/) break
+        if (!skip[i] && line[i] ~ /^#/) break
         if (line[i] !~ /^[ \t\r]*$/) last = i
       }
       ps = 0; pe = 0
-      for (i = 1; i <= NR; i++) if ((index(line[i], "knotlog:pin:start") || index(line[i], "quipu:pin:start"))) { ps = i; break }
-      if (ps > 0) for (i = ps + 1; i <= NR; i++) if ((index(line[i], "knotlog:pin:end") || index(line[i], "quipu:pin:end"))) { pe = i; break }
+      for (i = s + 1; i < e; i++) if (!skip[i] && (text[i] == "<!-- knotlog:pin:start -->" || text[i] == "<!-- quipu:pin:start -->")) { ps = i; break }
+      if (ps > 0) for (i = ps + 1; i < e; i++) if (!skip[i] && (text[i] == "<!-- knotlog:pin:end -->" || text[i] == "<!-- quipu:pin:end -->")) { pe = i; break }
       ins = last + 1
       if (ps > 0 && ins > ps && (pe == 0 || ins <= pe)) exit 2
       print ins
@@ -7465,10 +7559,10 @@ _q_note_plain_write() {
   _q_note_line="$_q_v/$_q_SD/note.line"
   _q_note_cleanup() {
     rm -f "$_q_note_tmp" "$_q_note_line"
-    rm -f "$_q_lock/pid"
-    rmdir "$_q_lock" 2>/dev/null || true
+    _q_remember_lock_release "$_q_lock"
   }
-  trap '_q_note_cleanup' EXIT HUP INT TERM
+  trap '_q_note_cleanup' EXIT
+  _q_trap_signals
 
   _q_safe_target "$_q_v" "$_q_note_file" || _q_die err_unsafe_write 1 "$_q_rel"
   _q_note_expect_check "$_q_note_file" "$_q_rel"
@@ -7653,11 +7747,11 @@ _q_cmd_distill() {
     rm -rf "$_q_ds_t"
     [ -z "$_q_ds_ctmp" ] || rm -f "$_q_ds_ctmp"
     if [ -n "$_q_lock" ]; then
-      rm -f "$_q_lock/pid"
-      rmdir "$_q_lock" 2>/dev/null || true
+      _q_remember_lock_release "$_q_lock"
     fi
   }
-  trap '_q_ds_cleanup' EXIT HUP INT TERM
+  trap '_q_ds_cleanup' EXIT
+  _q_trap_signals
 
   export DS_FACT DS_CORE DS_TAGS DS_SRC DS_PRE DS_MARK DS_ADD DS_LABEL DS_TIME DS_COUNT
   DS_FACT=$(_q_msg distill_fact_mark)
@@ -7803,7 +7897,8 @@ _q_pending_lock() {
   # The remember lock guards .knotlog/pending too (ids are max + 1).
   _q_pl_lock="$_q_v/$_q_SD/remember.lock"
   _q_remember_lock_acquire "$_q_pl_lock" note_busy || exit 1
-  trap 'rm -f "$_q_pl_lock/pid"; rmdir "$_q_pl_lock" 2>/dev/null || true' EXIT HUP INT TERM
+  trap '_q_remember_lock_release "$_q_pl_lock"' EXIT
+  _q_trap_signals
 }
 
 _q_pending_add() {
@@ -7959,10 +8054,12 @@ _q_pending_facts() {
   [ -f "$_q_ds_facts" ] || _q_die err_pending_nofacts 1 "$_q_pf_rel"
   _q_guard "$_q_v" "$_q_ds_facts"
   _q_ds_t=$(mktemp -d "${TMPDIR:-/tmp}/knotlog-pending-XXXXXX") || exit 1
-  trap 'rm -rf "$_q_ds_t"' EXIT HUP INT TERM
+  trap 'rm -rf "$_q_ds_t"' EXIT
+  _q_trap_signals
   if [ "$_q_pf_dry" = 0 ]; then
     _q_pending_lock
-    trap 'rm -rf "$_q_ds_t"; rm -f "$_q_pl_lock/pid"; rmdir "$_q_pl_lock" 2>/dev/null || true' EXIT HUP INT TERM
+    trap 'rm -rf "$_q_ds_t"; _q_remember_lock_release "$_q_pl_lock"' EXIT
+    _q_trap_signals
   fi
   export DS_FACT DS_CORE DS_TAGS DS_SRC DS_PRE DS_MARK DS_ADD DS_LABEL DS_TIME DS_COUNT
   DS_FACT=$(_q_msg distill_fact_mark)
@@ -8157,7 +8254,8 @@ _q_cmd_compile() {
   fi
   mkdir -p "$_q_cp" || exit 1
   _q_tmp=$(mktemp -d "${TMPDIR:-/tmp}/quipu-compile-XXXXXX") || exit 1
-  trap 'rm -rf "$_q_tmp"' EXIT HUP INT TERM
+  trap 'rm -rf "$_q_tmp"' EXIT
+  _q_trap_signals
   # Only paths that are real .md files of the vault are read: index.tsv may
   # come from a cloned repository and name anything.
   (cd "$_q_v" && _q_mdlist) > "$_q_tmp/real.txt"
@@ -8204,7 +8302,8 @@ _q_similar_pairs() {
   (
     _q_sm_v=$1
     _q_sm_t=$(mktemp -d "${TMPDIR:-/tmp}/knotlog-similar-XXXXXX") || exit 1
-    trap 'rm -rf "$_q_sm_t"' EXIT HUP INT TERM
+    trap 'rm -rf "$_q_sm_t"' EXIT
+    _q_trap_signals
     : > "$_q_sm_t/rows"
     export SM_REL SM_WORDS SM_HEAD SM_TAGS SM_STEM SM_MIN
     SM_WORDS="$(_q_msg distill_source)|source|kaynak"
@@ -8315,7 +8414,8 @@ _q_cmd_suggest() {
   _q_sessions=$(awk -F"$_q_tab" '$1=="sessions"{print $2;exit}' "$_q_HOME/layout/$_q_layout.txt" 2>/dev/null || true)
   _q_sessions_ok "$_q_sessions" || _q_die err_unsafe_write 1 "$_q_sessions"
   _q_sg_t=$(mktemp -d "${TMPDIR:-/tmp}/knotlog-suggest-XXXXXX") || exit 1
-  trap 'rm -rf "$_q_sg_t"' EXIT HUP INT TERM
+  trap 'rm -rf "$_q_sg_t"' EXIT
+  _q_trap_signals
   _q_sg_prof=$(_q_fold_prof "$_q_v")
   : > "$_q_sg_t/list"
   for _q_sg_f in "$_q_v/$_q_sessions"/*.md; do
@@ -8385,7 +8485,8 @@ _q_cmd_index() {
   _q_prof=$(_q_fold_prof "$_q_v")
 
   _q_tmp=$(mktemp -d "${TMPDIR:-/tmp}/quipu-index-XXXXXX") || exit 1
-  trap 'rm -rf "$_q_tmp"; rm -f "$_q_v/$_q_SD/index.tsv.$$" "$_q_v/$_q_SD/links.tsv.$$" "$_q_v/$_q_SD/blocks.tsv.$$"' EXIT HUP INT TERM
+  trap 'rm -rf "$_q_tmp"; rm -f "$_q_v/$_q_SD/index.tsv.$$" "$_q_v/$_q_SD/links.tsv.$$" "$_q_v/$_q_SD/blocks.tsv.$$"' EXIT
+  _q_trap_signals
 
   _q_tab=$(printf '\t')
 
@@ -8458,30 +8559,26 @@ _q_cmd_index() {
   fi
   : > "$_q_tmp/blocks_new.tsv"
 
+  # Record the start before listing or reading notes. Stat every live path
+  # in batches and compare its mtime with the stored row, so a save during
+  # this scan cannot be hidden by the later index rename.
+  : > "$_q_tmp/scan.start"
   (cd "$_q_v" && _q_mdlist) > "$_q_tmp/all.txt"
-
-  if [ "$_q_full" -eq 1 ] || [ ! -f "$_q_v/$_q_SD/index.tsv" ]; then
-    cp "$_q_tmp/all.txt" "$_q_tmp/changed.txt"
-  else
-    (cd "$_q_v" && _q_mdlist "$_q_SD/index.tsv") > "$_q_tmp/changed.txt"
-    # A note on disk that the old index does not list and that is not newer
-    # than it is re-read too: an index left short (an interrupted or racing
-    # write), a note copied in with its old mtime, notes that were there
-    # before init made an empty index.tsv. Without this the note stays out of
-    # the index, silently, until --full. Normally the set is empty.
-    awk -F"$_q_tab" -v of="$_q_tmp/old.tsv" -v cf="$_q_tmp/changed.txt" '
-      FILENAME == of { have[$1] = 1; next }
-      FILENAME == cf { have[$0] = 1; next }
-      $0 != "" && !($0 in have)
-    ' "$_q_tmp/old.tsv" "$_q_tmp/changed.txt" "$_q_tmp/all.txt" > "$_q_tmp/missing.txt"
-    cat "$_q_tmp/missing.txt" >> "$_q_tmp/changed.txt"
+  if [ "$_q_full" -eq 0 ] && [ -f "$_q_v/$_q_SD/index.tsv" ]; then
+    # find -newer uses the filesystem's timestamp precision. The index
+    # carries the scan-start time, so even a same-second save during the
+    # scan is reconsidered. Rows older than the stamp still use the usual
+    # stored whole-second mtime comparison in mode=plan.
+    (cd "$_q_v" && _q_mdlist "$_q_SD/index.tsv") > "$_q_tmp/newer.txt"
+    awk -F"$_q_tab" 'BEGIN { OFS = FS }
+      FILENAME == ARGV[1] { newer[$0] = 1; next }
+      $1 in newer { $4 = "rescan" }
+      { print }
+    ' "$_q_tmp/newer.txt" "$_q_old" > "$_q_tmp/old-newer.tsv"
+    mv "$_q_tmp/old-newer.tsv" "$_q_old"
   fi
-
-  # FAZ 11 F-5: batch stat, not one subshell + one `stat` per changed file
-  # (quipu:1219 pre-FAZ11 shape — B-3/B-4 in docs/FAZ11-BULGULAR.md). Process
-  # count drops to roughly len(changed.txt)/200 + a fixed handful, not
-  # 2 * len(changed.txt).
-  (cd "$_q_v" && _q_nul_list < "$_q_tmp/changed.txt" > "$_q_tmp/changed.nul" && _q_stat_batch "$_q_tmp/changed.nul" "$_q_tmp/stat_raw.txt") > "$_q_tmp/cur.txt"
+  (cd "$_q_v" && _q_nul_list < "$_q_tmp/all.txt" > "$_q_tmp/changed.nul" && \
+    _q_stat_batch "$_q_tmp/changed.nul" "$_q_tmp/stat_raw.txt") > "$_q_tmp/cur.txt"
 
   # FAZ 11 F-2: the five-stage batch pipeline that replaces the old
   # per-stale-file loop (B-1 in docs/FAZ11-BULGULAR.md: 8 external process
@@ -8529,6 +8626,7 @@ _q_cmd_index() {
   # Written beside the target and moved into place, never truncated in
   # place: a second run (two SessionEnd hooks) or a reader never sees a
   # half-written index.tsv, and a run killed here leaves the old one whole.
+  touch -r "$_q_tmp/scan.start" "$_q_v/$_q_SD/index.tsv.$$"
   mv -f "$_q_v/$_q_SD/index.tsv.$$" "$_q_v/$_q_SD/index.tsv"
 
   read -r R S D < "$_q_tmp/counts.txt"
@@ -8669,7 +8767,8 @@ _q_cmd_search() {
   # /tmp, and never raw user data through awk -v) with the shell PID appended
   # so two concurrent `quipu search` calls in the same vault cannot collide.
   _q_df="$_q_v/$_q_SD/search-dfstats.$$"
-  trap 'rm -f "$_q_df" "$_q_df.cut"' EXIT HUP INT TERM
+  trap 'rm -f "$_q_df" "$_q_df.cut"' EXIT
+  _q_trap_signals
 
   # Block index (2026-09-30): blocks.tsv holds the text past index.tsv's
   # 2000-character cap for long notes. Absent or empty -> /dev/null and the
@@ -8690,7 +8789,7 @@ _q_cmd_search() {
   fi
 
   # Pass 1 (mode=bm25count): df/avgdl/n + fallback detection, streamed.
-  awk -v mode=bm25count -v terms="$_q_terms" \
+  Q_PRIVATE_DIR=$_q_priv_dir awk -v mode=bm25count -v terms="$_q_terms" \
     -v tagf="$_q_tagf" -v statf="$_q_statf" \
     -v showall="$_q_all" \
     -v idxfile="$_q_v/$_q_SD/index.tsv" -v dfout="$_q_df" \
@@ -8704,7 +8803,7 @@ _q_cmd_search() {
   # then the block rows the same way.
   # $_q_sortk is deliberately unquoted: it is a fixed list of sort options.
   # shellcheck disable=SC2086
-  awk -v mode=bm25score -v terms="$_q_terms" -v brief="$_q_brief" -v snip=120 \
+  Q_PRIVATE_DIR=$_q_priv_dir awk -v mode=bm25score -v terms="$_q_terms" -v brief="$_q_brief" -v snip=120 \
     -v tagf="$_q_tagf" -v statf="$_q_statf" \
     -v showall="$_q_all" \
     -v blocksfile="$_q_bf" -v blocks="$_q_blk" -v stem_mode="$_q_stem" \
@@ -8793,7 +8892,8 @@ _q_cmd_links() {
   _q_keyf=$(mktemp "${TMPDIR:-/tmp}/quipu-links-XXXXXX") || exit 1
   _q_resf=$(mktemp "${TMPDIR:-/tmp}/quipu-links-resolve-XXXXXX") || exit 1
   _q_qf=$(mktemp "${TMPDIR:-/tmp}/quipu-links-query-XXXXXX") || exit 1
-  trap 'rm -f "$_q_keyf" "$_q_resf" "$_q_qf"' EXIT HUP INT TERM
+  trap 'rm -f "$_q_keyf" "$_q_resf" "$_q_qf"' EXIT
+  _q_trap_signals
 
   _q_tab=$(printf '\t')
 
@@ -8956,7 +9056,8 @@ _q_cmd_digest() {
   _q_log="$_q_v/$_q_SD/activity.log"
   _q_tmp=$(mktemp "${TMPDIR:-/tmp}/quipu-digest-XXXXXX") || exit 1
   _q_body=$(mktemp "${TMPDIR:-/tmp}/quipu-digest-body-XXXXXX") || exit 1
-  trap 'rm -f "$_q_tmp" "$_q_body"' EXIT HUP INT TERM
+  trap 'rm -f "$_q_tmp" "$_q_body"' EXIT
+  _q_trap_signals
   _q_tab=$(printf '\t')
   _q_layout=$(awk -F= '$1=="layout"{print $2;exit}' "$_q_v/$_q_SD/config" 2>/dev/null || true)
   _q_layout_ok "$_q_layout" || _q_layout=emoji
@@ -9051,7 +9152,8 @@ _q_import_claude() {
     eval "$(sed -n 's/^_pat=/_q_sp=/p' "$_q_HOME/hooks/pre-commit")"
   fi
   _q_ic_t=$(mktemp -d "${TMPDIR:-/tmp}/knotlog-import-XXXXXX") || exit 1
-  trap 'rm -rf "$_q_ic_t"' EXIT HUP INT TERM
+  trap 'rm -rf "$_q_ic_t"' EXIT
+  _q_trap_signals
   export IC_VAULTS IC_PATHMASK IC_UNTITLED IC_STATS
   IC_VAULTS=$_q_ic_vs
   IC_PATHMASK=$(_q_msg import_claude_path)
@@ -9154,7 +9256,8 @@ _q_cmd_import() {
   _q_v=$(_q_vault)
   [ -n "$_q_v" ] || _q_die err_no_vault
   _q_tmp=$(mktemp "${TMPDIR:-/tmp}/quipu-import-XXXXXX") || exit 1
-  trap 'rm -f "$_q_tmp"' EXIT HUP INT TERM
+  trap 'rm -f "$_q_tmp"' EXIT
+  _q_trap_signals
   tr -d '\r\n' < "$_q_file" > "$_q_tmp"
   _q_count=$(awk -v mode=count -f "$_q_HOME/lib/jsonfield.awk" -f "$_q_HOME/lib/import.awk" "$_q_tmp")
   if [ -z "$_q_count" ] || [ "$_q_count" = 0 ]; then
@@ -9709,6 +9812,20 @@ _q_cmd_archive() {
   _q_v=$(_q_vault)
   [ -n "$_q_v" ] || _q_die err_no_vault
 
+  # Hold the same lock as note and remember from analysis through the
+  # source rename. A concurrent append must not be cut using stale line numbers.
+  if [ "$_q_ar_list" -eq 0 ] && [ "$_q_ar_dry" -eq 0 ]; then
+    _q_ar_lock="$_q_v/$_q_SD/remember.lock"
+    _q_remember_lock_acquire "$_q_ar_lock" note_busy || exit 1
+    _q_ar_tmp=
+    _q_archive_cleanup() {
+      [ -z "$_q_ar_tmp" ] || rm -f "$_q_ar_tmp"
+      _q_remember_lock_release "$_q_ar_lock"
+    }
+    trap '_q_archive_cleanup' EXIT
+    _q_trap_signals
+  fi
+
   _q_ar_thr=$(_q_threads_path "$_q_v")
   if [ ! -f "$_q_ar_thr" ]; then
     _q_die err_archive_no_threads 1 "$_q_ar_thr"
@@ -9796,11 +9913,12 @@ _q_cmd_archive() {
   # requires an extension argument to -i that GNU sed instead treats as a
   # literal suffix, so a single `-i` spelling is not portable across the
   # two -- PLAN's own portability rule, unrelated to this feature).
-  _q_ar_tmp="$_q_ar_thr.archive-tmp.$$"
-  if { head -n "$(( _q_ar_start - 1 ))" "$_q_ar_thr"; tail -n +"$(( _q_ar_end + 1 ))" "$_q_ar_thr"; } > "$_q_ar_tmp"; then
-    mv "$_q_ar_tmp" "$_q_ar_thr"
+  _q_ar_tmp=$(mktemp "$_q_ar_thr.archive-XXXXXX") || _q_die err_archive_write 2 "$_q_ar_thr"
+  if cp -p "$_q_ar_thr" "$_q_ar_tmp" \
+    && { head -n "$(( _q_ar_start - 1 ))" "$_q_ar_thr" && tail -n +"$(( _q_ar_end + 1 ))" "$_q_ar_thr"; } > "$_q_ar_tmp" \
+    && mv "$_q_ar_tmp" "$_q_ar_thr"; then
+    _q_ar_tmp=
   else
-    rm -f "$_q_ar_tmp"
     _q_die err_archive_write 2 "$_q_ar_thr"
   fi
 
@@ -9959,6 +10077,13 @@ _q_cmd_compact() {
   _q_v=$(_q_vault)
   [ -n "$_q_v" ] || _q_die err_no_vault
 
+  if [ "$_q_cp_apply" -eq 1 ]; then
+    _q_compact_lock="$_q_v/$_q_SD/remember.lock"
+    _q_remember_lock_acquire "$_q_compact_lock" note_busy || exit 1
+    trap '_q_remember_lock_release "$_q_compact_lock"' EXIT
+    _q_trap_signals
+  fi
+
   # The last-session file first (its own default keep is 5, --keep overrides
   # both targets); silent when it has nothing to move.
   _q_compact_session "${_q_cp_kg:-5}" "$_q_cp_apply"
@@ -9976,7 +10101,7 @@ _q_cmd_compact() {
     _q_cp_cl="$_q_cp_cl$(_q_i18n_key "$_q_HOME/i18n/$_q_cp_c.txt" threads_head_closed)|"
   done
 
-  _q_cp_res=$(awk -v keep="$_q_cp_keep" -v cl="$_q_cp_cl" '
+  _q_cp_res=$(awk -v keep="$_q_cp_keep" -v cl="$_q_cp_cl" "$(_q_fence_awk)"'
     function trim(s) {
       while (substr(s, 1, 1) == " " || substr(s, 1, 1) == tab) s = substr(s, 2)
       while (substr(s, length(s), 1) == " " || substr(s, length(s), 1) == tab) s = substr(s, 1, length(s) - 1)
@@ -9986,6 +10111,7 @@ _q_cmd_compact() {
     {
       l = $0
       if (substr(l, length(l), 1) == cr) l = substr(l, 1, length(l) - 1)
+      if (fence_skip(l)) { if (insec && ne > 0) last = NR; next }
       if ((index(l, "<!-- knotlog:threads:start -->") == 1 || index(l, "<!-- quipu:threads:start -->") == 1 || l == "<!-- konular:start -->") && !endseen) { started = 1; inblock = 1; next }
       if ((index(l, "<!-- knotlog:threads:end -->") == 1 || index(l, "<!-- quipu:threads:end -->") == 1 || l == "<!-- konular:end -->") && inblock) { inblock = 0; endseen = 1; insec = 0; next }
       if (!inblock) next
@@ -10005,7 +10131,7 @@ _q_cmd_compact() {
     END {
       if (!started || !endseen) { print "NOBLOCK"; exit }
       if (!found) { print "NOSECTION"; exit }
-      if (ne <= keep) { print "NOTHING" tab ne; exit }
+      if (ne <= keep) { print "NOTHING" tab (ne + 0); exit }
       mv = ne - keep
       en = (mv == ne) ? last : es[mv + 1] - 1
       print "OK" tab es[1] tab en tab mv tab ne
@@ -10436,7 +10562,8 @@ _q_cmd_migrate() {
     _q_guard "$_q_mg_v" "$_q_mg_v/$_q_mg_f"
   done
   _q_mg_tmp=$(mktemp -d "${TMPDIR:-/tmp}/knotlog-migrate-XXXXXX") || exit 1
-  trap 'rm -rf "$_q_mg_tmp"' EXIT HUP INT TERM
+  trap 'rm -rf "$_q_mg_tmp"' EXIT
+  _q_trap_signals
   _q_mg_n=0
   if [ "$_q_mg_apply" -eq 1 ]; then
     _q_mg_pfx=$(_q_msg migrate_pfx_done)

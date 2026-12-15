@@ -28,7 +28,23 @@ BEGIN {
   close("-")
 }
 
+function fence_skip(s,    i,c,n,j,t) {
+  i=1; while (i<=4 && substr(s,i,1)==" ") i++
+  c=substr(s,i,1); n=0
+  if (i<=4 && (c==sprintf("%c",96) || c=="~")) { while (substr(s,i+n,1)==c) n++ }
+  if (FENCE_LEN) {
+    if (c==FENCE_CHAR && n>=FENCE_LEN) {
+      t=substr(s,i+n); gsub("[ " sprintf("%c",9) sprintf("%c",13) "]", "", t)
+      if (t=="") { FENCE_CHAR=""; FENCE_LEN=0 }
+    }
+    return 1
+  }
+  if (n>=3) { FENCE_CHAR=c; FENCE_LEN=n; return 1 }
+  return 0
+}
+
 FNR == 1 {
+  if (NR > 1 && (inblk || (FENCE_LEN && !seen))) { bad = 1; exit 1 }
   if (NR > 1 && !seen) {
     print start
     if (body != "") print body
@@ -38,10 +54,26 @@ FNR == 1 {
   seen  = 0
   cs = ""
   ce = ""
+  FENCE_CHAR = ""; FENCE_LEN = 0
+}
+
+# Fence contents are examples, including any marker lines they contain.
+fence_skip($0) {
+  if (!inblk) print
+  next
 }
 
 inblk {
-  if ($0 == ce) inblk = 0
+  if ($0 == ce) {
+    print cs
+    if (body != "") print body
+    print ce
+    seen = 1
+    inblk = 0
+  } else if ($0 == cs || $0 == start || $0 == lstart) {
+    bad = 1
+    exit 1
+  }
   next
 }
 
@@ -52,10 +84,6 @@ cs == "" && ($0 == start || $0 == lstart) {
 }
 
 cs != "" && $0 == cs {
-  print cs
-  if (body != "") print body
-  print ce
-  seen  = 1
   inblk = 1
   next
 }
@@ -65,6 +93,12 @@ cs != "" && $0 == cs {
 }
 
 END {
+  # Never append or report success for an incomplete block. Callers only
+  # replace the destination after a successful exit.
+  if (bad || inblk || (FENCE_LEN && !seen)) {
+    print "Knotlog: incomplete marker block; update refused" > "/dev/stderr"
+    exit 1
+  }
   if (!seen) {
     print start
     if (body != "") print body

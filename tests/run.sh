@@ -1640,11 +1640,10 @@ rmdir "$TMP/vr31uu/.knotlog/remember.lock" 2>/dev/null || true
 t; assert_eq "T-234: a mkdir that reports EEXIST as success does not let remember past a live owner" 'yes' \
   "$([ "$RC" -ne 0 ] && grep -qF "$REM_BUSY" "$TMP/vr31uu.err" && [ ! -f "$TMP/vr31uu/.knotlog/remembered" ] && printf yes || printf no)"
 
-# T-1416: a pid write that fails for a reason other than a racing owner
-# (ENOSPC, EACCES, an AV lock) must not leave the empty lock directory behind:
-# it would never go stale, and every later remember/note/pending would report
-# busy.  A scratch copy writes the pid into a missing directory, so the write
-# fails (ENOENT) on every platform; QUIPU_HOME keeps lib/i18n on $ROOT.
+# T-1416: a failed pid write must never permit a transaction. The empty
+# directory can be left for manual recovery when ownership cannot be proved.
+# A scratch copy writes the pid into a missing directory, forcing ENOENT.
+# QUIPU_HOME keeps lib/i18n on $ROOT.
 LKPATCH="$TMP/t1416"
 mkdir -p "$LKPATCH"
 sed 's|> "[$]_q_rla_lock/pid")|> "$_q_rla_lock/nodir/pid")|' "$ROOT/knotlog" > "$LKPATCH/knotlog"
@@ -1652,11 +1651,35 @@ t; assert_eq "T-1416 setup: the scratch copy's pid write was redirected" '1' "$(
 mkrem vr31nopid
 printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | 500-Knowledge/nopid.md' >> "$TMP/vr31nopid/.knotlog/activity.log"
 QUIPU_HOME="$ROOT" QUIPU_VAULT="$TMP/vr31nopid" QUIPU_LANG=en sh "$LKPATCH/knotlog" remember >"$TMP/vr31nopid.out" 2>"$TMP/vr31nopid.err"; RC=$?
-t; assert_eq "T-1416: when the pid write fails, remember reports busy and leaves no lock directory behind" 'yes' \
-  "$([ "$RC" -ne 0 ] && grep -qF "$REM_BUSY" "$TMP/vr31nopid.err" && [ ! -e "$TMP/vr31nopid/.knotlog/remember.lock" ] && printf yes || printf no)"
+t; assert_eq "T-1416: failed pid write leaves an ownerless lock and no watermark" 'yes' \
+  "$([ "$RC" -ne 0 ] && grep -qF "$REM_BUSY" "$TMP/vr31nopid.err" && [ -d "$TMP/vr31nopid/.knotlog/remember.lock" ] && [ ! -e "$TMP/vr31nopid/.knotlog/remember.lock/pid" ] && [ ! -e "$TMP/vr31nopid/.knotlog/remembered" ] && printf yes || printf no)"
+if [ -d "$TMP/vr31nopid/.knotlog/remember.lock" ]; then
+  rmdir "$TMP/vr31nopid/.knotlog/remember.lock" 2>/dev/null || true
+fi
 OUT=$(rem vr31nopid 2>&1); RC=$?
-t; assert_eq "T-1416: the next remember is not blocked by it and writes the digest" 'yes' \
+t; assert_eq "T-1416: after manual recovery the next remember writes the digest" 'yes' \
   "$([ "$RC" -eq 0 ] && grep -qF 'nopid.md' "$TMP/vr31nopid/700-Sessions/$D.md" && printf yes || printf no)"
+
+# A dead pid does not prove that the directory still belongs to that process:
+# another writer can replace it between a liveness check and unlink. Leave it
+# untouched until an operator has checked that no writer is active.
+mkrem vr31dead
+printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | 500-Knowledge/dead.md' >> "$TMP/vr31dead/.knotlog/activity.log"
+sh -c 'exit 0' & DEAD_PID=$!
+wait "$DEAD_PID" 2>/dev/null || true
+mkdir "$TMP/vr31dead/.knotlog/remember.lock"
+printf '%s\n' "$DEAD_PID" > "$TMP/vr31dead/.knotlog/remember.lock/pid"
+mkdir "$TMP/tdeadwrap"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/tdeadwrap/sleep"
+chmod +x "$TMP/tdeadwrap/sleep"
+PATH="$TMP/tdeadwrap:$PATH" QUIPU_VAULT="$TMP/vr31dead" QUIPU_LANG=en sh "$ROOT/knotlog" remember >"$TMP/vr31dead.out" 2>"$TMP/vr31dead.err"; RC=$?
+t; assert_eq "dead lock: refuses without removing or changing the owner" 'yes' \
+  "$([ "$RC" -ne 0 ] && [ "$(cat "$TMP/vr31dead/.knotlog/remember.lock/pid" 2>/dev/null)" = "$DEAD_PID" ] && [ ! -e "$TMP/vr31dead/.knotlog/remembered" ] && printf yes || printf no)"
+rm "$TMP/vr31dead/.knotlog/remember.lock/pid"
+rmdir "$TMP/vr31dead/.knotlog/remember.lock"
+OUT=$(rem vr31dead 2>&1); RC=$?
+t; assert_eq "dead lock: manual removal permits retry" 'yes' \
+  "$([ "$RC" -eq 0 ] && grep -qF 'dead.md' "$TMP/vr31dead/700-Sessions/$D.md" && printf yes || printf no)"
 
 printf '%s\n' '2026-08-20T11:00 | PostToolUse | Edit | 500-Knowledge/new.md' > "$TMP/vr31/.knotlog/activity.log"
 printf '%s\n' '2026-08-20T11:01 | PostToolUse | Read | 500-Knowledge/new.md' >> "$TMP/vr31/.knotlog/activity.log"

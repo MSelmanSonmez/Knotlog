@@ -50,6 +50,8 @@ BEGIN {
   QDQ = sprintf("%c", 34)
   QSQ = sprintf("%c", 39)
   QBS = sprintf("%c", 92)
+  qy_priv = ENVIRON["Q_PRIVATE_DIR"]
+  while (length(qy_priv) && substr(qy_priv, length(qy_priv), 1) == "/") qy_priv = substr(qy_priv, 1, length(qy_priv) - 1)
   QBOM = sprintf("%c%c%c", 239, 187, 191)
   QWSL = "^[ " QTAB QCR "]+"
   QWSR = "[ " QTAB QCR "]+$"
@@ -110,6 +112,24 @@ function qy_isdate(s,   y, m, d, n) {
   return d <= n
 }
 function qy_path(p) { return ((qy_root == "") ? "." : qy_root) "/" p }
+
+# Match directory components as in digest.awk, including a non-ASCII
+# symbol prefix such as the default folder icon. The final component is a file.
+function qy_private(p,   parts, n, i, c, k, pre) {
+  if (qy_priv == "") return 0
+  while ((i = index(p, QBS)) > 0) p = substr(p, 1, i - 1) "/" substr(p, i + 1)
+  n = split(p, parts, "/")
+  for (i = 1; i < n; i++) {
+    c = parts[i]
+    if (c == qy_priv) return 1
+    k = length(c) - length(qy_priv)
+    if (k >= 2 && substr(c, k + 1) == qy_priv && substr(c, k, 1) == " ") {
+      pre = substr(c, 1, k - 1)
+      if (pre != "" && pre !~ /[ -~]/) return 1
+    }
+  }
+  return 0
+}
 
 # Valid UTF-8 only: every control byte (and a C1 control) becomes a space, every
 # byte that is not part of a well-formed sequence becomes a question mark.
@@ -199,6 +219,7 @@ function qy_do_scan(   i, asof, wp, wm) {
 }
 
 function qy_scan_one(p, asof, wp, wm,   f, line, n, rc, t, i, k, v, infm, closed, evt, rej, nxp, xp, hasp, pv, hasm, mv) {
+  if (qy_private(p)) return
   f = qy_path(p)
   n = 0
   while ((rc = (getline line < f)) > 0) {
@@ -342,6 +363,7 @@ function qy_do_pack(   head, avail, used, n, i, p, pc, body, mp, mc, need, left,
   n = 0
   for (i = 1; i <= qy_nc && n < maxn; i++) {
     p = qy_cand[i]
+    if (qy_private(p)) continue
     if (qy_clean(p) != p) continue
     pc = 2 + qy_cost(p) + lfw
     if (used + pc > avail) continue
