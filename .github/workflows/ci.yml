@@ -23,8 +23,18 @@ jobs:
                      echo "$HOME/.local/bin" >> "$GITHUB_PATH"
                      "$HOME/.local/bin/shellcheck" --version ;;
             macOS)   HOMEBREW_NO_REQUIRE_TAP_TRUST=1 brew install shellcheck ;;
-            Windows) choco install shellcheck -y ;;
+            Windows) : ;; # installed from the pinned upstream archive below
           esac
+      - name: Install ShellCheck (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'shellcheck.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'shellcheck'
+          Invoke-WebRequest 'https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.zip' -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $destination
+          $destination | Out-File -FilePath $env:GITHUB_PATH -Append
+          & (Join-Path $destination 'shellcheck.exe') --version
       - name: Run tests
         run: |
           sh -n knotlog

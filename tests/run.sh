@@ -49,7 +49,7 @@ exec < /dev/null
 # invokes it -- exactly the same reasoning as the stdin close above, and
 # not a change to `quipu` itself: opening $EDITOR after a successful write
 # is the correct, wanted behavior for real interactive use.
-unset EDITOR VISUAL
+unset EDITOR VISUAL NO_COLOR
 # Same reasoning for the agent markers: run from inside Claude Code the suite
 # inherits CLAUDECODE, and `pending --approve` refuses under it. Tests that
 # need a marker set it on the one command.
@@ -7132,7 +7132,11 @@ case $(uname -s) in
     done ;;
   *) : ;;
 esac
-cat > "$B7W/wget" <<'EOF'
+case $(uname -s) in
+  MINGW*|MSYS*|CYGWIN*) B7_WGET="$B7W/wget.exe" ;;
+  *) B7_WGET="$B7W/wget" ;;
+esac
+cat > "$B7_WGET" <<'EOF'
 #!/bin/sh
 # emulates: wget -qO <out> -- <file://url>; the drive-letter form (native
 # curl on Windows) strips one slash more than the POSIX form
@@ -7142,7 +7146,7 @@ case $4 in
   *) exit 1 ;;
 esac
 EOF
-chmod +x "$B7W/wget"
+chmod +x "$B7_WGET"
 : > "$B7/calls"
 rm -f "$B7/mock-ran"
 t; PATH="$B7W" GITHUB_RELEASE_URL="$B7URL/good.tar.gz" \
@@ -13185,8 +13189,25 @@ t; assert_eq "T-1064: tone=kaomoji alone keeps its text in context and the bridg
   "$(fl_ctx vbr4 | grep -qF -- "$KP" && printf yes) $(grep -qF -- "$KP" "$TMP/vbr4/AGENTS.md" && printf yes) $(grep -qF 'Kaomoji -- ' "$TMP/st1.out" && printf yes || printf no) $(grep -qF 'Choose 1-8' "$TMP/st1.out" && printf yes)"
 # A PATH with every host tool except the three clients, so the test holds on a machine that has them.
 mkdir -p "$TMP/ih-bin" "$TMP/ih-clean"
-for _d in $(printf '%s' "$INSTALL_TOOLS" | tr ':' ' '); do for _f in "$_d"/*; do case ${_f##*/} in opencode | windsurf | devin-desktop) ;; *) ln -s "$_f" "$TMP/ih-clean/${_f##*/}" 2>/dev/null ;; esac; done; done
-printf '#!/bin/sh\n' > "$TMP/ih-bin/opencode"; cp "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf"; chmod +x "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf"
+case $(uname -s) in
+  MINGW*|MSYS*|CYGWIN*)
+    # Git Bash resolves native commands by their .exe name. Keep the real
+    # executable beside its MSYS DLLs instead of making extensionless links.
+    for _d in $(printf '%s' "$INSTALL_TOOLS" | tr ':' ' '); do
+      for _f in "$_d"/*; do
+        case ${_f##*/} in opencode | opencode.exe | windsurf | windsurf.exe | devin-desktop | devin-desktop.exe) continue ;; esac
+        case ${_f##*.} in dll|DLL) continue ;; esac
+        [ -f "$_f" ] || continue
+        cp -Lf "$_f" "$TMP/ih-clean/${_f##*/}" 2>/dev/null || :
+      done
+      for _dll in "$_d"/msys-*.dll; do [ -f "$_dll" ] && cp -f "$_dll" "$TMP/ih-clean/" 2>/dev/null; done
+    done
+    for _client in opencode windsurf; do printf '#!/bin/sh\n' > "$TMP/ih-bin/$_client.exe"; done
+    chmod +x "$TMP/ih-bin/opencode.exe" "$TMP/ih-bin/windsurf.exe" ;;
+  *)
+    for _d in $(printf '%s' "$INSTALL_TOOLS" | tr ':' ' '); do for _f in "$_d"/*; do case ${_f##*/} in opencode | windsurf | devin-desktop) ;; *) ln -s "$_f" "$TMP/ih-clean/${_f##*/}" 2>/dev/null ;; esac; done; done
+    printf '#!/bin/sh\n' > "$TMP/ih-bin/opencode"; cp "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf"; chmod +x "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf" ;;
+esac
 sm_inst ih0 PATH="$TMP/ih0-bin:$TMP/ih-clean"
 sm_inst ih1 PATH="$TMP/ih-bin:$TMP/ih1-bin:$TMP/ih-clean"
 t; assert_eq "T-1065: a client on PATH gets a Skipped line with its setup remedy; without it nothing is added" 'yes yes yes no no' \
