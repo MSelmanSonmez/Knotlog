@@ -7132,10 +7132,7 @@ case $(uname -s) in
     done ;;
   *) : ;;
 esac
-case $(uname -s) in
-  MINGW*|MSYS*|CYGWIN*) B7_WGET="$B7W/wget.exe" ;;
-  *) B7_WGET="$B7W/wget" ;;
-esac
+B7_WGET="$B7W/wget"
 cat > "$B7_WGET" <<'EOF'
 #!/bin/sh
 # emulates: wget -qO <out> -- <file://url>; the drive-letter form (native
@@ -13202,8 +13199,11 @@ case $(uname -s) in
       done
       for _dll in "$_d"/msys-*.dll; do [ -f "$_dll" ] && cp -f "$_dll" "$TMP/ih-clean/" 2>/dev/null; done
     done
-    for _client in opencode windsurf; do printf '#!/bin/sh\n' > "$TMP/ih-bin/$_client.exe"; done
-    chmod +x "$TMP/ih-bin/opencode.exe" "$TMP/ih-bin/windsurf.exe" ;;
+    # A shell script named *.exe is not a Windows executable, so Git Bash
+    # cannot use it as a PATH client. Reuse the real cat.exe PE as a harmless
+    # executable placeholder; these tests only ask command -v to detect it.
+    cp -f "$TMP/ih-clean/cat.exe" "$TMP/ih-bin/opencode.exe"
+    cp -f "$TMP/ih-clean/cat.exe" "$TMP/ih-bin/windsurf.exe" ;;
   *)
     for _d in $(printf '%s' "$INSTALL_TOOLS" | tr ':' ' '); do for _f in "$_d"/*; do case ${_f##*/} in opencode | windsurf | devin-desktop) ;; *) ln -s "$_f" "$TMP/ih-clean/${_f##*/}" 2>/dev/null ;; esac; done; done
     printf '#!/bin/sh\n' > "$TMP/ih-bin/opencode"; cp "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf"; chmod +x "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf" ;;
