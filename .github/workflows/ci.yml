@@ -35,6 +35,9 @@ jobs:
           Expand-Archive -Path $archive -DestinationPath $destination
           $destination | Out-File -FilePath $env:GITHUB_PATH -Append
           & (Join-Path $destination 'shellcheck.exe') --version
+      - name: Windows regression smoke
+        if: runner.os == 'Windows'
+        run: sh tests/ci/windows-smoke.sh
       - name: Run tests
         run: |
           sh -n knotlog

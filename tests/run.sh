@@ -7132,8 +7132,28 @@ case $(uname -s) in
     done ;;
   *) : ;;
 esac
-B7_WGET="$B7W/wget"
-cat > "$B7_WGET" <<'EOF'
+case $(uname -s) in
+  MINGW*|MSYS*|CYGWIN*)
+    # Windows command lookup needs a real PE executable; a shell script named
+    # wget or wget.exe is not an executable shim in Git Bash.
+    B7_WGET="$B7W/wget.exe"
+    cat > "$B7/wget-shim.cs" <<'EOF'
+using System;
+using System.IO;
+class WgetShim {
+  static int Main(string[] args) {
+    try {
+      if (args.Length != 4 || args[0] != "-qO" || args[2] != "--") return 2;
+      File.Copy(new Uri(args[3]).LocalPath, args[1], true);
+      return 0;
+    } catch { return 1; }
+  }
+}
+EOF
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ROOT/tests/ci/compile-wget-shim.ps1" "$B7/wget-shim.cs" "$B7_WGET" || exit 1 ;;
+  *)
+    B7_WGET="$B7W/wget"
+    cat > "$B7_WGET" <<'EOF'
 #!/bin/sh
 # emulates: wget -qO <out> -- <file://url>; the drive-letter form (native
 # curl on Windows) strips one slash more than the POSIX form
@@ -7143,7 +7163,8 @@ case $4 in
   *) exit 1 ;;
 esac
 EOF
-chmod +x "$B7_WGET"
+    chmod +x "$B7_WGET" ;;
+esac
 : > "$B7/calls"
 rm -f "$B7/mock-ran"
 t; PATH="$B7W" GITHUB_RELEASE_URL="$B7URL/good.tar.gz" \

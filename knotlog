@@ -4904,11 +4904,11 @@ _q_cmd_install() {
   fi
   # Clients found on this machine but not wired into the vault: a hint with the
   # remedy, never wired automatically.
-  if { command -v opencode >/dev/null 2>&1 || [ -x "$HOME/.opencode/bin/opencode" ]; } &&
+  if { command -v opencode >/dev/null 2>&1 || command -v opencode.exe >/dev/null 2>&1 || [ -x "$HOME/.opencode/bin/opencode" ]; } &&
     [ ! -f "$_q_i_target/.opencode/plugins/knotlog.js" ]; then
     _q_sum_skip "$(_q_msg install_summary_opencode_off)" "$(_q_msg install_summary_fix_opencode)"
   fi
-  if { command -v devin-desktop >/dev/null 2>&1 || command -v windsurf >/dev/null 2>&1; } &&
+  if { command -v devin-desktop >/dev/null 2>&1 || command -v devin-desktop.exe >/dev/null 2>&1 || command -v windsurf >/dev/null 2>&1 || command -v windsurf.exe >/dev/null 2>&1; } &&
     [ ! -f "$_q_i_target/.devin/hooks.json" ]; then
     _q_sum_skip "$(_q_msg install_summary_windsurf_off)" "$(_q_msg install_summary_fix_windsurf)"
   fi
