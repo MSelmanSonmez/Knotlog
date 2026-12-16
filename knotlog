@@ -6436,11 +6436,9 @@ _q_a7_record() {
   _q_safe_target "$_q_v" "$_q_a7_f" || return 0
   _q_a7_add=$(printf '%s\n' "$_q_qy_cand" | while IFS= read -r _q_a7_p; do
     [ -n "$_q_a7_p" ] || continue
-    _q_a7_mark=$(printf '\n- %s\nx' "$_q_a7_p")
-    _q_a7_mark=${_q_a7_mark%x}
-    case "$_q_qa_used" in
-      *"$_q_a7_mark"*) printf '%s\t%s\t%s\n' "$_q_a7_sid" "$_q_a7_p" "$(_q_a7_fp "$_q_a7_p")" ;;
-    esac
+    if printf '%s\n' "$_q_qa_used" | grep -F -x -e "- $_q_a7_p" >/dev/null 2>&1; then
+      printf '%s\t%s\t%s\n' "$_q_a7_sid" "$_q_a7_p" "$(_q_a7_fp "$_q_a7_p")"
+    fi
   done)
   [ -n "$_q_a7_add" ] || return 0
   { printf '%s\n' "$_q_a7_add" >> "$_q_a7_f"; } 2>/dev/null || return 0
