@@ -38,16 +38,11 @@ jobs:
       - name: Windows regression smoke
         if: runner.os == 'Windows'
         run: sh tests/ci/windows-smoke.sh
-      # TEMPORARY (first diagnostic push): Windows skips the long suite and probes
-      # until the T-377/T-1065 smoke result above has been inspected. Remove both
-      # `if:` lines afterwards.
       - name: Run tests
-        if: runner.os != 'Windows'
         run: |
           sh -n knotlog
           sh tests/run.sh
       - name: Synthetic regression probes
-        if: runner.os != 'Windows'
         run: |
           temp_root=$(cd "$RUNNER_TEMP" && pwd -P)
           sh tests/bench/fable-regressions.sh "$temp_root/fable-$RANDOM-$$"
