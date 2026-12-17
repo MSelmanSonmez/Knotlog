@@ -6143,7 +6143,8 @@ _q_ctx_query_find() {
     set +e
     cd "$_q_v" || exit 1
     # A newline in a name would split one listed path in two; fail closed.
-    _q_qf_bad=$(LC_ALL=C find . \( -name .git -o -name .knotlog -o -name .quipu -o -name node_modules \) -prune -o \( -type d -o \( -type f -name '*.md' \) \) -name '*[[:cntrl:]]*' -print) || exit 1
+    # Control bytes only (0x01-0x1F, 0x7F): [[:cntrl:]] in Windows find flags UTF-8 letters such as the ş in Kişisel.
+    _q_qf_bad=$(LC_ALL=C find . \( -name .git -o -name .knotlog -o -name .quipu -o -name node_modules \) -prune -o \( -type d -o \( -type f -name '*.md' \) \) -name "*$(printf '[\001-\037\177]')*" -print) || exit 1
     [ -z "$_q_qf_bad" ] || exit 9
     _q_qf_files=$(_q_mdlist) || exit 1
     _q_qf_scan=$(printf '%s\n' "$_q_qf_files" | Q_PRIVATE_DIR=$_q_priv_dir KL_Q_ASOF=$_q_qy_d KL_Q_PROJECT=$_q_qy_p KL_Q_MACHINE=$_q_qy_m LC_ALL=C awk -v mode=scan -f "$_q_HOME/lib/query.awk") || exit $?
@@ -10824,7 +10825,8 @@ _q_cmd_decisions() {
   # A newline in a name would split one listed path into two, and the second
   # half could name an excluded file; other control characters would reach the
   # output. Fail closed: header only, or nothing when find itself fails.
-  _q_de_bad=$(LC_ALL=C find . \( -name .git -o -name .knotlog -o -name .quipu -o -name node_modules \) -prune -o \( -type d -o \( -type f -name '*.md' \) \) -name '*[[:cntrl:]]*' -print) || exit 1
+  # Control bytes only (0x01-0x1F, 0x7F): [[:cntrl:]] in Windows find flags UTF-8 letters such as the ş in Kişisel.
+  _q_de_bad=$(LC_ALL=C find . \( -name .git -o -name .knotlog -o -name .quipu -o -name node_modules \) -prune -o \( -type d -o \( -type f -name '*.md' \) \) -name "*$(printf '[\001-\037\177]')*" -print) || exit 1
   if [ -n "$_q_de_bad" ]; then
     # shellcheck disable=SC2059 # fixed format string, no user data
     printf "$_q_de_head"
