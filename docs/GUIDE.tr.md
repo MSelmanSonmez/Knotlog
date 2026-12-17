@@ -233,6 +233,17 @@ $ knotlog remember
 yazıldı: 📆 Oturumlar/2026-08-30.md
 ```
 
+### Hafıza incelemesi ve kapsamlı bağlam
+
+`knotlog decisions` ve `knotlog review` isteğe bağlı karar olaylarını
+(`knotlog_event: 1` ön bilgisi olan notlar) okur ve bir tarihte hangi kararın
+geçerli olduğunu ya da neyin dikkat istediğini raporlar; ikisi de salt okunur.
+`knotlog context --query "metin"` `ctx_max` içinde en fazla beş güncel eşleşen
+notu ekler; `knotlog suggest` oturumlarda tekrarlanan hataları ve bağlanmaya
+değer notları listeler. Ayrıntı: [REFERENCE.md](REFERENCE.md#decisions),
+[Bağlam sorgusu](REFERENCE.md#context-query) ve
+[Öneriler](REFERENCE.md#suggestions-knotlog-suggest).
+
 ## 5. Kendi hafızanda arama
 
 `search` sorguyu katlar, indeksi BM25 ile puanlar ve en iyi satırları TAB ile

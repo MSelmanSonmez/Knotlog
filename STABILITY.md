@@ -1,6 +1,6 @@
 # Stability
 
-What you can rely on across Knotlog 1.x releases, what may still move, and how changes are announced.
+What you can rely on across Knotlog 2.x releases, what may still move, and how changes are announced.
 This page describes the policy from 1.6.0 on; [CHANGELOG.md](CHANGELOG.md) is the record of what each
 release actually changed.
 
@@ -9,9 +9,9 @@ release actually changed.
 Knotlog uses semantic versioning. `knotlog --version` prints the version of the checkout, and
 `knotlog update --check` compares it with the latest release as numbers.
 
-- **Patch (1.7.x):** fixes. No command, flag or file format changes.
-- **Minor (1.x.0):** new commands, flags, config keys and adapters. Existing ones keep working.
-- **Major (2.0.0):** anything in the stable list below may be removed or change meaning.
+- **Patch (2.0.x):** fixes. No command, flag or file format changes.
+- **Minor (2.x.0):** new commands, flags, config keys and adapters. Existing ones keep working.
+- **Major (3.0.0):** anything in the stable list below may be removed or change meaning.
 
 One exception: a security fix may change behaviour in any release when keeping the old behaviour would
 leave a hole. Examples: a linked `.knotlog/` is refused since 1.2.0, secret-shaped notes are refused since
@@ -19,14 +19,19 @@ leave a hole. Examples: a linked `.knotlog/` is refused since 1.2.0, secret-shap
 that changes what you see starts with **Behaviour change:** in the changelog.
 
 The one breaking release so far was 1.0.0, the rename from Quipu (see [Moving from Quipu](#moving-from-quipu)).
+2.0.0 removes nothing from the 1.x stable list: its new commands (`decisions`, `review`, `suggest`,
+`context --query`, `context --shared-query`) and config keys (`session_hand=`, `ctx_query=`,
+`ctx_query_dedupe=`, `ctx_query_project=`, `ctx_query_machine=`, `ctx_query_timeout=`) are opt-in,
+and a vault made by 1.x opens without migration.
 
-## Stable in 1.x
+## Stable in 2.x
 
 These do not change meaning, lose a flag or change an exit code without a major release:
 
 - **Commands and their flags** as listed in `knotlog help` and the [Commands](docs/REFERENCE.md#commands)
   table: `help`, `doctor`, `init`, `install`, `setup`, `migrate`, `uninstall`, `capture`, `index`,
-  `compile`, `search`, `links`, `context`, `remember`, `note`, `note --thread`, `pending`, `propose`,
+  `compile`, `search`, `links`, `context`, `context --query`, `context --shared-query`, `remember`,
+  `note`, `note --thread`, `pending`, `propose`, `decisions`, `review`, `suggest`,
   `digest`, `import`, `plan`, `card`, `board`, `tone`, `flair`, `archive`, `compact`, `distill`,
   `similar`, `tui`, `mcp`, `update`, `rollback`.
 - **The work card format** that `card` writes and `board` reads: the `status:` line in the front
@@ -45,8 +50,9 @@ These do not change meaning, lose a flag or change an exit code without a major 
   file, and the `<!-- knotlog:... -->` block markers in `AGENTS.md`/`CLAUDE.md`. Knotlog appends to
   them; only `archive` and `compact --apply` move lines out, into the archive, when you run them.
 - **Config keys** in `.knotlog/config` (`lang=`, `layout=`, `fold=`, `ctx_max=`, `profile=`, `tone=`,
-  `flair=`, `lessons=`, `write_approval=`, `review=`, ...) and the `KNOTLOG_*` environment variables in
-  the [Reference](docs/REFERENCE.md), with their pre-rename `QUIPU_*` names.
+  `flair=`, `lessons=`, `write_approval=`, `review=`, `session_hand=`, `ctx_query=`, `ctx_query_dedupe=`,
+  `ctx_query_project=`, `ctx_query_machine=`, `ctx_query_timeout=`, ...) and the `KNOTLOG_*` environment
+  variables in the [Reference](docs/REFERENCE.md), with their pre-rename `QUIPU_*` names.
 - **The context budget:** `knotlog context` never prints more than `ctx_max` bytes.
 
 ## Not stable
@@ -89,7 +95,7 @@ Knotlog 1.0.0 renamed Quipu (last release 2.7.3). There is no update path from Q
 then run `knotlog migrate` in the vault (dry run) and `knotlog migrate --apply` to write. It renames
 `.quipu/` to `.knotlog/`, rewrites `QUIPU_*` config keys, block markers and hook commands, and is safe to
 repeat. Until then the old names keep working: `.quipu/`, `QUIPU_*` variables and `<!-- quipu: -->`
-markers are still read in 1.x.
+markers are still read in 2.x.
 
 ## How breaking changes are announced
 

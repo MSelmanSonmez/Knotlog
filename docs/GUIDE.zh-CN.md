@@ -205,6 +205,16 @@ $ knotlog index
 **`knotlog remember`** — 现在就写入会话笔记，而不是等到会话结束。加上
 `--git` 会在之后提交知识库；不加的话，Knotlog 绝不会提交。
 
+### 记忆复查与范围查询上下文
+
+`knotlog decisions` 和 `knotlog review` 读取可选的决策事件（front matter
+含 `knotlog_event: 1` 的笔记），报告某一天有效的决策或需要关注的问题；
+两者都是只读的。`knotlog context --query "文本"` 在 `ctx_max` 预算内添加
+最多五条匹配的现存笔记，`knotlog suggest` 列出跨会话重复的错误和值得
+链接的笔记。详见 [REFERENCE.md](REFERENCE.md#decisions)、
+[Context query](REFERENCE.md#context-query) 和
+[Suggestions](REFERENCE.md#suggestions-knotlog-suggest)。
+
 ## 5. 搜索你自己的记忆
 
 `search` 会对查询做折叠，用 BM25 给索引打分，并把最佳的若干行

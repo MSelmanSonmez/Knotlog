@@ -227,6 +227,16 @@ $ knotlog index
 **`knotlog remember`** — write the session note now instead of at session end. Add
 `--git` to commit the vault afterwards; without it, Knotlog never commits.
 
+### Memory review and scoped context
+
+`knotlog decisions` and `knotlog review` read opt-in decision events (notes
+with `knotlog_event: 1` front matter) and report what holds on a date or what
+needs attention; both are read-only. `knotlog context --query "text"` adds up
+to five matching live notes within `ctx_max`, and `knotlog suggest` lists
+mistakes repeated across sessions and notes worth linking. See
+[REFERENCE.md](REFERENCE.md#decisions), [Context query](REFERENCE.md#context-query)
+and [Suggestions](REFERENCE.md#suggestions-knotlog-suggest).
+
 ## 5. Searching your own memory
 
 `search` folds the query, scores the index with BM25, and prints the best rows
