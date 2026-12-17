@@ -126,9 +126,9 @@ dg "xtrace run rc=$DRC (arguments: --no-prompt --user Ada; target: wget-diag)"
 dgfile xtrace-stdout "$B7/diag.out"
 dgfile xtrace-stderr "$B7/diag.err"
 dg "after xtrace run: calls=[$(cat "$B7/calls")] mock-ran=$([ -f "$B7/mock-ran" ] && printf yes || printf no) target-knotlog-executable=$([ -x "$B7PARENT/wget-diag/knotlog" ] && printf yes || printf no) staging-left=[$(ls -A "$B7PARENT" | tr '\n' ' ')]"
-# Hypothesis probe: a copied MSYS shell outside the Git tree may resolve / differently.
-if [ -e "$B7W/sh.exe" ]; then _csh="$B7W/sh.exe"; else _csh="$B7W/sh"; fi
-dg "copied shell root probe: $(PATH="$B7W" "$_csh" -c 'cd / && pwd -W; [ -x /bin/sh ] && printf " bin-sh=ok" || printf " bin-sh=MISSING"; [ -d /tmp ] && printf " tmp=ok" || printf " tmp=MISSING"' 2>&1 < /dev/null)"
+# Probe the restricted-PATH shell wrapper (it execs the original sh from its installed location).
+_csh="$B7W/sh"
+dg "wrapper shell root probe: $(PATH="$B7W" "$_csh" -c 'cd / && pwd -W; [ -x /bin/sh ] && printf " bin-sh=ok" || printf " bin-sh=MISSING"; [ -d /tmp ] && printf " tmp=ok" || printf " tmp=MISSING"' 2>&1 < /dev/null)"
 for _who in "/bin/sh" "$_csh"; do
   : > "$B7/calls"
   PATH="$B7W" "$_who" -c "\"$B7/pkg/Knotlog-1.0.0/knotlog\" probe" > "$B7/diag2.out" 2>&1 < /dev/null
@@ -186,11 +186,17 @@ t; assert_eq "T-1065 fixture: negative lookup, neither client is found on the ih
 dg "client lookup, with clients (positive): $(PATH="$IH1P" /bin/sh -c 'for c in opencode opencode.exe windsurf windsurf.exe devin-desktop devin-desktop.exe; do printf "%s=%s " "$c" "$(command -v "$c" || printf none)"; done' 2>&1 < /dev/null)"
 dg "client lookup, without clients (negative): $(PATH="$IH0P" /bin/sh -c 'for c in opencode opencode.exe windsurf windsurf.exe devin-desktop devin-desktop.exe; do printf "%s=%s " "$c" "$(command -v "$c" || printf none)"; done' 2>&1 < /dev/null)"
 dg "tool lookup in the product PATH: $(PATH="$IH1P" /bin/sh -c 'for c in sh awk sed grep cat git; do printf "%s=%s " "$c" "$(command -v "$c" || printf none)"; done' 2>&1 < /dev/null)"
+for _c in opencode windsurf; do
+  if [ -e "$TMP/ih-bin/$_c.exe" ]; then
+    dg "placeholder client $_c.exe: real PE first-bytes=$(head -c 2 "$TMP/ih-bin/$_c.exe" | od -An -c | tr -s ' ')"
+  fi
+done
 if [ -e "$TMP/ih-bin/opencode.exe" ]; then
   "$TMP/ih-bin/opencode.exe" < /dev/null > /dev/null 2>&1; dg "placeholder client opencode.exe runs: rc=$? (0 expected)"
 fi
-if [ -e "$TMP/ih-clean/sh.exe" ]; then
-  dg "copied shell root probe: $(PATH="$IH1P" "$TMP/ih-clean/sh.exe" -c 'cd / && pwd -W; [ -x /bin/sh ] && printf " bin-sh=ok" || printf " bin-sh=MISSING"; [ -d /tmp ] && printf " tmp=ok" || printf " tmp=MISSING"' 2>&1 < /dev/null)"
+dg "ih-clean has no repo-root wrappers: $([ -e "$TMP/ih-clean/knotlog" ] && printf 'NO (knotlog wrapped)' || printf yes)"
+if [ -e "$TMP/ih-clean/sh" ]; then
+  dg "wrapper shell probe: $(PATH="$IH1P" "$TMP/ih-clean/sh" -c 'printf "wrapper-sh-ok"' 2>&1 < /dev/null)"
 fi
 dg "real install rc: ih0=${RCI_ih0:-not-run} ih1=${RCI_ih1:-not-run}"
 dg "summary checks, ih1 (yes yes yes expected): $(grep -qF '  ! OpenCode found' "$TMP/ih1.out" && printf yes || printf no) $(grep -qF 'fix: knotlog setup opencode' "$TMP/ih1.out" && printf yes || printf no) $(grep -qF 'fix: knotlog setup windsurf' "$TMP/ih1.out" && printf yes || printf no)"

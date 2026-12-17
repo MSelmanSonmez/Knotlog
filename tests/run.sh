@@ -4174,6 +4174,18 @@ mk_install_tool_path() {
   printf '%s\n' "$_it_path"
 }
 
+# mk_tool_wrapper DIR NAME TARGET -- an extensionless #!/bin/sh wrapper DIR/NAME
+# that execs TARGET from its own installed location (the path sits in
+# DIR/NAME.target, read with the builtin `read`, so no quoting and no external
+# tool is involved). Used on Windows instead of copying MSYS executables: a copy
+# outside the Git tree dies with rc=127 at start-up (measured on windows-latest,
+# 2026-12-17), while the originals run fine. The caller makes the wrappers
+# executable with one `chmod +x DIR/*` (builtins only here, so many wrappers stay cheap).
+mk_tool_wrapper() {
+  printf '%s\n' "$3" > "$1/$2.target"
+  printf '%s\n' '#!/bin/sh' 'IFS= read -r _w_t < "$0.target"' 'exec "$_w_t" "$@"' > "$1/$2"
+}
+
 
 assert_install_rc() {
   if [ "$2" = "$3" ]; then
@@ -7114,22 +7126,17 @@ for b in sh tar gzip grep sed rm mkdir chmod ls dirname cat mv env touch; do
   case $p in
     */*)
       case $(uname -s) in
-        # MSYS PATH search resolves name -> name.exe; an extensionless copy
-        # of a PE binary is never found there (T-377 died with 127 on the
-        # very first lookup), so on Windows the tools ship under .exe names.
-        MINGW*|MSYS*|CYGWIN*) cp -f "$p" "$B7W/$b.exe" ;;
+        # Copies of MSYS executables outside the Git tree die with rc=127 at
+        # start-up (windows-latest, T-377), DLLs beside them or not. So on
+        # Windows each tool is a #!/bin/sh wrapper that execs the original
+        # from its installed location; the restricted PATH stays restricted.
+        MINGW*|MSYS*|CYGWIN*) mk_tool_wrapper "$B7W" "$b" "$p" ;;
         *) ln -sf "$p" "$B7W/$b" ;;
       esac ;;
   esac
 done
 case $(uname -s) in
-  # MSYS binaries load their runtime DLLs from the directory next to the
-  # executable (the loader, not PATH); with a restricted PATH the copies in
-  # B7W cannot see /usr/bin, so the runtime must ship with the tools
-  # (T-377 died with 127 on the very first copied binary otherwise).
-  MINGW*|MSYS*|CYGWIN*) for _dll in /usr/bin/msys-*.dll; do
-      [ -f "$_dll" ] && cp -f "$_dll" "$B7W/"
-    done ;;
+  MINGW*|MSYS*|CYGWIN*) chmod +x "$B7W"/* ;;
   *) : ;;
 esac
 case $(uname -s) in
@@ -13209,22 +13216,41 @@ t; assert_eq "T-1064: tone=kaomoji alone keeps its text in context and the bridg
 mkdir -p "$TMP/ih-bin" "$TMP/ih-clean"
 case $(uname -s) in
   MINGW*|MSYS*|CYGWIN*)
-    # Git Bash resolves native commands by their .exe name. Keep the real
-    # executable beside its MSYS DLLs instead of making extensionless links.
-    for _d in $(printf '%s' "$INSTALL_TOOLS" | tr ':' ' '); do
+    # Copies of MSYS executables outside the Git tree die with rc=127 at
+    # start-up (windows-latest, T-1065: ih0 and ih1 both 127), so every tool is
+    # an extensionless wrapper that execs the original from its installed
+    # location. Wrapping (not using the real directories) keeps the negative
+    # control true on a machine whose own tool directories hold a client.
+    # The first directory wins, like PATH; clients, DLLs and non-executables
+    # are skipped; a trailing .exe is dropped so `command -v grep` finds it.
+    # INSTALL_TOOLS is split on ':' only (no space splitting). The suite's grep()
+    # function makes `command -v grep` print a bare name, so mk_install_tool_path
+    # adds the repo root as a "tool directory"; that one is not wrapped.
+    # The loop runs in a subshell so the IFS=: stays local to it.
+    _ih_root=$(cd "$ROOT" && pwd -P)
+    (
+    IFS=:
+    for _d in $INSTALL_TOOLS; do
+      case $_d in "$ROOT" | "$_ih_root") continue ;; esac
       for _f in "$_d"/*; do
         case ${_f##*/} in opencode | opencode.exe | windsurf | windsurf.exe | devin-desktop | devin-desktop.exe) continue ;; esac
         case ${_f##*.} in dll|DLL) continue ;; esac
         [ -f "$_f" ] || continue
-        cp -Lf "$_f" "$TMP/ih-clean/${_f##*/}" 2>/dev/null || :
+        [ -x "$_f" ] || continue
+        _n=${_f##*/}; _n=${_n%.exe}
+        [ -e "$TMP/ih-clean/$_n" ] && continue
+        mk_tool_wrapper "$TMP/ih-clean" "$_n" "$_f"
       done
-      for _dll in "$_d"/msys-*.dll; do [ -f "$_dll" ] && cp -f "$_dll" "$TMP/ih-clean/" 2>/dev/null; done
     done
-    # A shell script named *.exe is not a Windows executable, so Git Bash
-    # cannot use it as a PATH client. Reuse the real cat.exe PE as a harmless
-    # executable placeholder; these tests only ask command -v to detect it.
-    cp -f "$TMP/ih-clean/cat.exe" "$TMP/ih-bin/opencode.exe"
-    cp -f "$TMP/ih-clean/cat.exe" "$TMP/ih-bin/windsurf.exe" ;;
+    )
+    # The placeholder clients stay real PE files (a script named *.exe is not an
+    # executable in Git Bash): cat.exe copied straight from its original location.
+    # The product only discovers them; nothing runs them.
+    _ih_cat=$(command -v cat)
+    [ ! -f "$_ih_cat.exe" ] || _ih_cat=$_ih_cat.exe
+    cp -f "$_ih_cat" "$TMP/ih-bin/opencode.exe"
+    cp -f "$_ih_cat" "$TMP/ih-bin/windsurf.exe"
+    chmod +x "$TMP/ih-clean"/* ;;
   *)
     for _d in $(printf '%s' "$INSTALL_TOOLS" | tr ':' ' '); do for _f in "$_d"/*; do case ${_f##*/} in opencode | windsurf | devin-desktop) ;; *) ln -s "$_f" "$TMP/ih-clean/${_f##*/}" 2>/dev/null ;; esac; done; done
     printf '#!/bin/sh\n' > "$TMP/ih-bin/opencode"; cp "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf"; chmod +x "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf" ;;
