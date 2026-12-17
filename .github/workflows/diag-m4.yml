@@ -1,0 +1,12 @@
+name: diag-m4
+on: [push, workflow_dispatch]
+jobs:
+  diag:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: M4 diagnostic
+        run: sh tests/ci/m4-diag.sh
