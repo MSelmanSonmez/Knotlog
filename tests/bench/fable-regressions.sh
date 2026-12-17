@@ -181,7 +181,7 @@ kl index >"$W/out/m4-index.out" 2>&1 || fail "M4 index succeeds"
 for mode in search context; do
   case $mode in
     search) kl search --brief sharedquasar >"$W/out/m4-$mode.out" 2>"$W/out/m4-$mode.err" || fail "M4 search succeeds" ;;
-    context) kl context --query sharedquasar >"$W/out/m4-$mode.out" 2>"$W/out/m4-$mode.err" || fail "M4 context succeeds" ;;
+    context) env KNOTLOG_CTX_QUERY_TIMEOUT=30 sh "$KL" context --query sharedquasar </dev/null >"$W/out/m4-$mode.out" 2>"$W/out/m4-$mode.err" || fail "M4 context succeeds" ;;
   esac
   check "M4 $mode includes public note" grep -Fq 'notes/public.md' "$W/out/m4-$mode.out"
   if grep -Eq 'Kişisel İşler|zirconiumprivate' "$W/out/m4-$mode.out"; then fail "M4 $mode hides private note"; else pass "M4 $mode hides private note"; fi
