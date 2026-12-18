@@ -2,7 +2,7 @@
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "shell": "bash",
-                     "command": "KNOTLOG_HOOK=1 knotlog remember && KNOTLOG_HOOK=1 knotlog context --json SessionStart",
+                     "command": "KNOTLOG_HOOK=1 knotlog hook-session-start",
                      "timeout": 10 } ] }
     ],
     "UserPromptSubmit": [

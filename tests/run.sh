@@ -49,7 +49,7 @@ exec < /dev/null
 # invokes it -- exactly the same reasoning as the stdin close above, and
 # not a change to `quipu` itself: opening $EDITOR after a successful write
 # is the correct, wanted behavior for real interactive use.
-unset EDITOR VISUAL
+unset EDITOR VISUAL NO_COLOR
 # Same reasoning for the agent markers: run from inside Claude Code the suite
 # inherits CLAUDECODE, and `pending --approve` refuses under it. Tests that
 # need a marker set it on the one command.
@@ -210,7 +210,7 @@ fi
 # ---- cli skeleton ----
 
 t; VERSION=$(sh "$ROOT/knotlog" --version)
-t; assert_eq "knotlog --version prints knotlog 1.7.0" 'knotlog 1.7.0' "$VERSION"
+t; assert_eq "knotlog --version prints knotlog 2.0.0" 'knotlog 2.0.0' "$VERSION"
 
 mkdir -p "$TMP/empty"
 t; (cd "$TMP/empty" && "$ROOT/knotlog" doctor) >"$TMP/empty.out" 2>&1; RC=$?
@@ -614,7 +614,7 @@ t; assert_eq "doctor: layout line shows plain" 'yes' "$(awk -F"$TAB" '$2=="layou
 ODH="$TMP/OneDrive-home"
 mkdir -p "$ODH"
 cp "$ROOT/knotlog" "$ODH/"
-cp -r "$ROOT/lib" "$ROOT/i18n" "$ROOT/fold" "$ROOT/layout" "$ROOT/persona" "$ODH/"
+cp -R "$ROOT/lib" "$ROOT/i18n" "$ROOT/fold" "$ROOT/layout" "$ROOT/persona" "$ODH/"
 mkdir -p "$TMP/odwork"
 t; OUT=$( (cd "$TMP/odwork" && sh "$ODH/knotlog" doctor) 2>&1 )
 assert_eq "doctor: OneDrive install path warns with no vault" 'yes' \
@@ -1640,11 +1640,10 @@ rmdir "$TMP/vr31uu/.knotlog/remember.lock" 2>/dev/null || true
 t; assert_eq "T-234: a mkdir that reports EEXIST as success does not let remember past a live owner" 'yes' \
   "$([ "$RC" -ne 0 ] && grep -qF "$REM_BUSY" "$TMP/vr31uu.err" && [ ! -f "$TMP/vr31uu/.knotlog/remembered" ] && printf yes || printf no)"
 
-# T-1416: a pid write that fails for a reason other than a racing owner
-# (ENOSPC, EACCES, an AV lock) must not leave the empty lock directory behind:
-# it would never go stale, and every later remember/note/pending would report
-# busy.  A scratch copy writes the pid into a missing directory, so the write
-# fails (ENOENT) on every platform; QUIPU_HOME keeps lib/i18n on $ROOT.
+# T-1416: a failed pid write must never permit a transaction. The empty
+# directory can be left for manual recovery when ownership cannot be proved.
+# A scratch copy writes the pid into a missing directory, forcing ENOENT.
+# QUIPU_HOME keeps lib/i18n on $ROOT.
 LKPATCH="$TMP/t1416"
 mkdir -p "$LKPATCH"
 sed 's|> "[$]_q_rla_lock/pid")|> "$_q_rla_lock/nodir/pid")|' "$ROOT/knotlog" > "$LKPATCH/knotlog"
@@ -1652,11 +1651,35 @@ t; assert_eq "T-1416 setup: the scratch copy's pid write was redirected" '1' "$(
 mkrem vr31nopid
 printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | 500-Knowledge/nopid.md' >> "$TMP/vr31nopid/.knotlog/activity.log"
 QUIPU_HOME="$ROOT" QUIPU_VAULT="$TMP/vr31nopid" QUIPU_LANG=en sh "$LKPATCH/knotlog" remember >"$TMP/vr31nopid.out" 2>"$TMP/vr31nopid.err"; RC=$?
-t; assert_eq "T-1416: when the pid write fails, remember reports busy and leaves no lock directory behind" 'yes' \
-  "$([ "$RC" -ne 0 ] && grep -qF "$REM_BUSY" "$TMP/vr31nopid.err" && [ ! -e "$TMP/vr31nopid/.knotlog/remember.lock" ] && printf yes || printf no)"
+t; assert_eq "T-1416: failed pid write leaves an ownerless lock and no watermark" 'yes' \
+  "$([ "$RC" -ne 0 ] && grep -qF "$REM_BUSY" "$TMP/vr31nopid.err" && [ -d "$TMP/vr31nopid/.knotlog/remember.lock" ] && [ ! -e "$TMP/vr31nopid/.knotlog/remember.lock/pid" ] && [ ! -e "$TMP/vr31nopid/.knotlog/remembered" ] && printf yes || printf no)"
+if [ -d "$TMP/vr31nopid/.knotlog/remember.lock" ]; then
+  rmdir "$TMP/vr31nopid/.knotlog/remember.lock" 2>/dev/null || true
+fi
 OUT=$(rem vr31nopid 2>&1); RC=$?
-t; assert_eq "T-1416: the next remember is not blocked by it and writes the digest" 'yes' \
+t; assert_eq "T-1416: after manual recovery the next remember writes the digest" 'yes' \
   "$([ "$RC" -eq 0 ] && grep -qF 'nopid.md' "$TMP/vr31nopid/700-Sessions/$D.md" && printf yes || printf no)"
+
+# A dead pid does not prove that the directory still belongs to that process:
+# another writer can replace it between a liveness check and unlink. Leave it
+# untouched until an operator has checked that no writer is active.
+mkrem vr31dead
+printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | 500-Knowledge/dead.md' >> "$TMP/vr31dead/.knotlog/activity.log"
+sh -c 'exit 0' & DEAD_PID=$!
+wait "$DEAD_PID" 2>/dev/null || true
+mkdir "$TMP/vr31dead/.knotlog/remember.lock"
+printf '%s\n' "$DEAD_PID" > "$TMP/vr31dead/.knotlog/remember.lock/pid"
+mkdir "$TMP/tdeadwrap"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/tdeadwrap/sleep"
+chmod +x "$TMP/tdeadwrap/sleep"
+PATH="$TMP/tdeadwrap:$PATH" QUIPU_VAULT="$TMP/vr31dead" QUIPU_LANG=en sh "$ROOT/knotlog" remember >"$TMP/vr31dead.out" 2>"$TMP/vr31dead.err"; RC=$?
+t; assert_eq "dead lock: refuses without removing or changing the owner" 'yes' \
+  "$([ "$RC" -ne 0 ] && [ "$(cat "$TMP/vr31dead/.knotlog/remember.lock/pid" 2>/dev/null)" = "$DEAD_PID" ] && [ ! -e "$TMP/vr31dead/.knotlog/remembered" ] && printf yes || printf no)"
+rm "$TMP/vr31dead/.knotlog/remember.lock/pid"
+rmdir "$TMP/vr31dead/.knotlog/remember.lock"
+OUT=$(rem vr31dead 2>&1); RC=$?
+t; assert_eq "dead lock: manual removal permits retry" 'yes' \
+  "$([ "$RC" -eq 0 ] && grep -qF 'dead.md' "$TMP/vr31dead/700-Sessions/$D.md" && printf yes || printf no)"
 
 printf '%s\n' '2026-08-20T11:00 | PostToolUse | Edit | 500-Knowledge/new.md' > "$TMP/vr31/.knotlog/activity.log"
 printf '%s\n' '2026-08-20T11:01 | PostToolUse | Read | 500-Knowledge/new.md' >> "$TMP/vr31/.knotlog/activity.log"
@@ -1683,6 +1706,7 @@ t; assert_eq "remember: Last-Session keeps user line and one block" 'yes' \
 # shadowed the real one for doctor. The summary line's "events" word was
 # hardcoded English too.
 QUIPU_VAULT="$TMP/vr539" QUIPU_LANG=tr sh "$ROOT/knotlog" init --layout tr >/dev/null 2>&1
+printf 'session_hand=1\n' >> "$TMP/vr539/.knotlog/config"
 mkdir -p "$TMP/vr539/🔮 Asistan"
 printf '## oturum\n\nelle yazilmis satir\n' > "$TMP/vr539/🔮 Asistan/Son-Oturum.md"
 rm -f "$TMP/vr539/Son-Oturum.md" "$TMP/vr539/Last-Session.md"
@@ -1690,19 +1714,93 @@ printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | not.md' >> "$TMP/vr539/.k
 QUIPU_VAULT="$TMP/vr539" QUIPU_LANG=tr sh "$ROOT/knotlog" remember >/dev/null 2>&1
 t; assert_eq "T-539: a Turkish vault gets no root Last-Session.md" 'no' \
   "$([ -f "$TMP/vr539/Last-Session.md" ] && printf yes || printf no)"
-t; assert_eq "T-539: the companion-folder Son-Oturum.md receives the block, user text kept" 'yes' \
+t; assert_eq "T-539 (Y5): the hand-kept companion-folder Son-Oturum.md gets no block and no card, user text kept" 'yes' \
   "$(grep -qF 'elle yazilmis satir' "$TMP/vr539/🔮 Asistan/Son-Oturum.md" \
-     && [ "$(grep -c 'knotlog:start' "$TMP/vr539/🔮 Asistan/Son-Oturum.md")" = 1 ] && printf yes || printf no)"
-t; assert_eq "T-539: the summary line uses the vault language" 'yes' \
-  "$(grep -qF " $(awk -F= '$1 == "remember_events" { sub(/^[^=]*=/, ""); print; exit }' "$ROOT/i18n/tr.txt") · " \
-       "$TMP/vr539/🔮 Asistan/Son-Oturum.md" && printf yes || printf no)"
-# Control: with no session file anywhere, remember creates the vault-language
-# name at the root -- Son-Oturum.md here, Last-Session.md in an en vault (vr35).
+     && [ "$(grep -c 'knotlog:start' "$TMP/vr539/🔮 Asistan/Son-Oturum.md")" = 0 ] \
+     && [ "$(wc -l < "$TMP/vr539/🔮 Asistan/Son-Oturum.md" | tr -d ' ')" = 3 ] && printf yes || printf no)"
+# Contract (Y5): remember never writes Son-Oturum.md and never creates it --
+# with no session file anywhere, no Son-Oturum.md and no Last-Session.md appear
+# in a Turkish vault (Last-Session.md in an en vault, vr35, is unchanged).
 rm -f "$TMP/vr539/🔮 Asistan/Son-Oturum.md"
 printf '%s\n' '2026-08-20T10:01 | PostToolUse | Read | baska.md' >> "$TMP/vr539/.knotlog/activity.log"
 QUIPU_VAULT="$TMP/vr539" QUIPU_LANG=tr sh "$ROOT/knotlog" remember >/dev/null 2>&1
-t; assert_eq "T-539: with no session file, the Turkish name is created at the root" 'yes' \
-  "$([ -f "$TMP/vr539/Son-Oturum.md" ] && [ ! -f "$TMP/vr539/Last-Session.md" ] && printf yes || printf no)"
+t; assert_eq "T-539 (Y5): with no session file, remember creates no Son-Oturum.md and no Last-Session.md" 'no no' \
+  "$([ -f "$TMP/vr539/Son-Oturum.md" ] && printf yes || printf no) $([ -f "$TMP/vr539/Last-Session.md" ] && printf yes || printf no)"
+t; assert_eq "T-539 (Y5): ...nor in the companion folder" 'no' \
+  "$([ -f "$TMP/vr539/🔮 Asistan/Son-Oturum.md" ] && printf yes || printf no)"
+
+# session_hand regression: WITHOUT the opt-in a Turkish vault's Son-Oturum.md is
+# an ordinary managed session file (upstream behaviour). remember writes its
+# pointer block into it and compact moves its old blocks to the archive.
+QUIPU_VAULT="$TMP/vr539d" QUIPU_LANG=tr sh "$ROOT/knotlog" init --layout tr >/dev/null 2>&1
+printf '## oturum\n\nelle yazilmis satir\n' > "$TMP/vr539d/Son-Oturum.md"
+printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | not.md' >> "$TMP/vr539d/.knotlog/activity.log"
+QUIPU_VAULT="$TMP/vr539d" QUIPU_LANG=tr sh "$ROOT/knotlog" remember >/dev/null 2>&1
+t; assert_eq "session_hand default off: remember writes its block into a Turkish Son-Oturum.md, user text kept" 'yes' \
+  "$(grep -qF 'elle yazilmis satir' "$TMP/vr539d/Son-Oturum.md" \
+     && [ "$(grep -c 'knotlog:start' "$TMP/vr539d/Son-Oturum.md")" = 1 ] && printf yes || printf no)"
+t; assert_eq "session_hand default off: no root Last-Session.md appears" 'no' \
+  "$([ -f "$TMP/vr539d/Last-Session.md" ] && printf yes || printf no)"
+{ i=1; while [ "$i" -le 6 ]; do printf '## 2026-08-%02d\n\nblok %s\n\n' "$i" "$i"; i=$((i + 1)); done; } > "$TMP/vr539d/Son-Oturum.md"
+QUIPU_VAULT="$TMP/vr539d" QUIPU_LANG=tr sh "$ROOT/knotlog" compact --keep 2 --apply >/dev/null 2>&1
+t; assert_eq "session_hand default off: compact keeps the newest 2 blocks of Son-Oturum.md and archives the rest" '2 yes' \
+  "$(grep -c '^## ' "$TMP/vr539d/Son-Oturum.md" || true) $([ -n "$(find "$TMP/vr539d" -name 'Son-Oturum-Arsivi.md')" ] && printf yes || printf no)"
+
+# session_hand=1: the same vault shape, opted in. Son-Oturum.md is never
+# written, created or moved by remember and compact.
+QUIPU_VAULT="$TMP/vr539h" QUIPU_LANG=tr sh "$ROOT/knotlog" init --layout tr >/dev/null 2>&1
+printf 'session_hand=1\n' >> "$TMP/vr539h/.knotlog/config"
+{ i=1; while [ "$i" -le 6 ]; do printf '## 2026-08-%02d\n\nblok %s\n\n' "$i" "$i"; i=$((i + 1)); done; } > "$TMP/vr539h/Son-Oturum.md"
+cp "$TMP/vr539h/Son-Oturum.md" "$TMP/vr539h.before"
+printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | not.md' >> "$TMP/vr539h/.knotlog/activity.log"
+QUIPU_VAULT="$TMP/vr539h" QUIPU_LANG=tr sh "$ROOT/knotlog" remember >/dev/null 2>&1
+QUIPU_VAULT="$TMP/vr539h" QUIPU_LANG=tr sh "$ROOT/knotlog" compact --keep 2 --apply >/dev/null 2>&1
+t; assert_eq "session_hand=1: remember and compact leave Son-Oturum.md byte for byte, no archive" 'yes 0' \
+  "$(cmp -s "$TMP/vr539h.before" "$TMP/vr539h/Son-Oturum.md" && printf yes || printf no) $(find "$TMP/vr539h" -name 'Son-Oturum-Arsivi.md' | wc -l | tr -d ' ')"
+
+# session_hand parsing: CR and blanks are ignored, an invalid nonempty value
+# protects the file (fail safe), absent/empty/0 leave it managed.
+sh_hand_case() { # NAME CONFIG_PRINTF_FORMAT -> "kept" when remember left Son-Oturum.md untouched
+  QUIPU_VAULT="$TMP/$1" QUIPU_LANG=tr sh "$ROOT/knotlog" init --layout tr >/dev/null 2>&1
+  printf "$2" >> "$TMP/$1/.knotlog/config"
+  printf '## oturum\n\nelle yazilmis satir\n' > "$TMP/$1/Son-Oturum.md"
+  cp "$TMP/$1/Son-Oturum.md" "$TMP/$1.before"
+  printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | not.md' >> "$TMP/$1/.knotlog/activity.log"
+  QUIPU_VAULT="$TMP/$1" QUIPU_LANG=tr sh "$ROOT/knotlog" remember >/dev/null 2>&1
+  cmp -s "$TMP/$1.before" "$TMP/$1/Son-Oturum.md" && printf kept || printf managed
+}
+t; assert_eq "session_hand=1 with CRLF is honoured" 'kept' "$(sh_hand_case vsh1 'session_hand=1\r\n')"
+t; assert_eq "session_hand with blanks around key and value is honoured" 'kept' "$(sh_hand_case vsh2 '  session_hand = 1 \t\r\n')"
+t; assert_eq "session_hand with an invalid nonempty value protects the file" 'kept' "$(sh_hand_case vsh3 'session_hand=yes\n')"
+t; assert_eq "session_hand=0 stays managed" 'managed' "$(sh_hand_case vsh4 'session_hand=0\n')"
+t; assert_eq "session_hand=0 with CRLF stays managed" 'managed' "$(sh_hand_case vsh5 'session_hand=0\r\n')"
+t; assert_eq "session_hand with an empty value stays managed" 'managed' "$(sh_hand_case vsh6 'session_hand=\n')"
+
+# digest.awk: the vault path is normalised (canon, trailing slash stripped,
+# root kept), so a non-canonical Q_DG_VAULT still tells inside from outside.
+printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | /v/x/a.md' '2026-08-20T10:01 | PostToolUse | Edit | /elsewhere/b.md' > "$TMP/dg-vault.log"
+t; assert_eq "digest.awk: vault with trailing slashes and dot parts" '/v/x/a.md' \
+  "$(Q_DG_VAULT='/v/./y/../x//' awk -v ctx=1 -f "$ROOT/lib/digest.awk" "$TMP/dg-vault.log" | cut -f1)"
+printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | /a.md' > "$TMP/dg-root.log"
+t; assert_eq "digest.awk: vault / keeps in-root paths inside" '/a.md' \
+  "$(Q_DG_VAULT=/ awk -v ctx=1 -f "$ROOT/lib/digest.awk" "$TMP/dg-root.log" | cut -f1)"
+t; assert_eq "digest.awk: path outside the vault is dropped" '' \
+  "$(Q_DG_VAULT=/v/x/ awk -v ctx=1 -f "$ROOT/lib/digest.awk" "$TMP/dg-root.log" | cut -f1)"
+
+# context activity tail: only digest.awk mode=keep filters by vault, so a
+# non-canonical vault path still shows its in-vault absolute rows (synthetic
+# vault under $TMP; the filesystem root is never used as a vault here).
+mkvault vctxnc
+printf 'lang=en\n' >> "$TMP/vctxnc/.knotlog/config"
+: > "$TMP/vctxnc/.knotlog/index.tsv"
+printf '%s\n' \
+  "2026-08-20T10:00 | PostToolUse | Edit | $TMP/vctxnc/inside-nc.md" \
+  '2026-08-20T10:01 | PostToolUse | Edit | /elsewhere-nc/out.md' \
+  'malformed-nc row without a path' \
+  > "$TMP/vctxnc/.knotlog/activity.log"
+t; CTXNC=$(QUIPU_VAULT="$TMP/vctxnc/../vctxnc/" QUIPU_LANG=en sh "$ROOT/knotlog" context 2>/dev/null)
+assert_eq "context tail: non-canonical vault keeps in-vault absolute row, drops outside, keeps malformed" 'yes yes yes' \
+  "$(printf '%s\n' "$CTXNC" | grep -qF "2026-08-20T10:00 | PostToolUse | Edit | $TMP/vctxnc/inside-nc.md" && printf yes || printf no) $(printf '%s\n' "$CTXNC" | grep -qF '/elsewhere-nc/out.md' && printf no || printf yes) $(printf '%s\n' "$CTXNC" | grep -qF 'malformed-nc row' && printf yes || printf no)"
 
 mkrem vr36
 printf '%s\n' '2026-08-20T10:00 | PostToolUse | Edit | 500-Knowledge/not.md' >> "$TMP/vr36/.knotlog/activity.log"
@@ -2811,14 +2909,16 @@ t; assert_eq "reflect: bridge protocol paragraph, no raw keys" 'yes' \
      && ! grep -qE 'reflect_head_|ctx_reflect_' "$TMP/vr107/AGENTS.md" && printf yes || printf no)"
 # T-108: static honesty gates (S-5 is not repeated). python3 appears nowhere in
 # quipu; the "stat " line count stays PINNED so that any new stat usage has to
-# be reviewed deliberately rather than sneaking in. Current value 10, broken
+# be reviewed deliberately rather than sneaking in. Current value 14, broken
 # down so a future edit updates it knowingly instead of blindly:
 #   1  mtime() two-tier wrapper (GNU -c, then BSD -f)
 #   2  _q_stat_batch comment lines describing that same two-tier fallback
 #   2  _q_stat_batch real calls (FAZ 11 F-5: xargs -0 batch mtime)
 #   5  doctor dialect probe (2 probes + 3 _q_line result rows)
+#   2  checkpoint batch comment lines
+#   2  checkpoint batch calls (GNU and BSD)
 # FAZ 8 added no stat usage; FAZ 11 added the batch pair (6 -> 10).
-t; assert_eq "reflect: no python3, stat count pinned" '10 0' \
+t; assert_eq "reflect: no python3, stat count pinned" '14 0' \
   "$(grep -c 'stat ' "$ROOT/knotlog") $(grep -c 'python3' "$ROOT/knotlog")"
 
 # ---- FAZ 9: identity + personalized seed + runbook gates (T-110..T-120) ----
@@ -4074,6 +4174,18 @@ mk_install_tool_path() {
   printf '%s\n' "$_it_path"
 }
 
+# mk_tool_wrapper DIR NAME TARGET -- an extensionless #!/bin/sh wrapper DIR/NAME
+# that execs TARGET from its own installed location (the path sits in
+# DIR/NAME.target, read with the builtin `read`, so no quoting and no external
+# tool is involved). Used on Windows instead of copying MSYS executables: a copy
+# outside the Git tree dies with rc=127 at start-up (measured on windows-latest,
+# 2026-12-17), while the originals run fine. The caller makes the wrappers
+# executable with one `chmod +x DIR/*` (builtins only here, so many wrappers stay cheap).
+mk_tool_wrapper() {
+  printf '%s\n' "$3" > "$1/$2.target"
+  printf '%s\n' '#!/bin/sh' 'IFS= read -r _w_t < "$0.target"' 'exec "$_w_t" "$@"' > "$1/$2"
+}
+
 
 assert_install_rc() {
   if [ "$2" = "$3" ]; then
@@ -4128,7 +4240,7 @@ if [ "$TRUE_SYMLINKS" -eq 1 ]; then
     "$([ -L "$IBIN/knotlog" ] && [ -f "$IBIN/knotlog" ] \
        && [ -x "$IBIN/knotlog" ] && [ ! -e "$ILATER/knotlog" ] && printf yes || printf no)"
   t; IVERSION=$(PATH="$IBIN:$INSTALL_TOOLS" "$IBIN/knotlog" --version)
-  assert_eq "install: installed symlink executes the real knotlog script" 'knotlog 1.7.0' "$IVERSION"
+  assert_eq "install: installed symlink executes the real knotlog script" 'knotlog 2.0.0' "$IVERSION"
 
   # Existing matching vault/link is idempotent and preserves user-authored text.
   touch -t 200001010101 "$ITARGET/.claude/settings.json"
@@ -5097,7 +5209,7 @@ t; assert_eq "vault-local repair-hooks rewrites all Quipu hooks idempotently" 'y
 DIRNAME_HOME="$TMP/checkout-parent/quipu"
 mkdir -p "$DIRNAME_HOME"
 for _dirname_asset in knotlog repair-hooks repair-hooks.ps1 adapters fold hooks i18n icon layout lib persona templates; do
-  cp -r "$ROOT/$_dirname_asset" "$DIRNAME_HOME/$_dirname_asset"
+  cp -R "$ROOT/$_dirname_asset" "$DIRNAME_HOME/$_dirname_asset"
 done
 chmod +x "$DIRNAME_HOME/knotlog" "$DIRNAME_HOME/repair-hooks"
 DIRNAME_PARENT="$TMP/dirname-install-parent"
@@ -5172,7 +5284,7 @@ esac
 BADREPAIR_HOME="$TMP/checkout-no-quipu-script"
 mkdir -p "$BADREPAIR_HOME"
 for _badrepair_asset in repair-hooks repair-hooks.ps1 adapters fold hooks i18n icon layout lib persona templates; do
-  cp -r "$ROOT/$_badrepair_asset" "$BADREPAIR_HOME/$_badrepair_asset"
+  cp -R "$ROOT/$_badrepair_asset" "$BADREPAIR_HOME/$_badrepair_asset"
 done
 chmod +x "$BADREPAIR_HOME/repair-hooks"
 BADREPAIR_PARENT="$TMP/badrepair-parent"
@@ -5209,7 +5321,7 @@ t; assert_eq "install: repair-hooks failure surfaces the real reason, not a fixe
 METAFAIL_HOME="$TMP/checkout-broken-metadata-awk"
 mkdir -p "$METAFAIL_HOME"
 for _metafail_asset in knotlog repair-hooks repair-hooks.ps1 adapters fold hooks i18n icon layout lib persona templates; do
-  cp -r "$ROOT/$_metafail_asset" "$METAFAIL_HOME/$_metafail_asset"
+  cp -R "$ROOT/$_metafail_asset" "$METAFAIL_HOME/$_metafail_asset"
 done
 chmod +x "$METAFAIL_HOME/knotlog" "$METAFAIL_HOME/repair-hooks"
 # Readable and syntactically fine, so every preflight [-r] check passes;
@@ -6435,6 +6547,31 @@ t; assert_eq "T-340: a second --bridge run adds no duplicate blocks" 'yes' \
      && [ "$(grep -c 'knotlog:context:start' "$TMP/vbr2/AGENTS.md")" = 1 ] \
      && printf yes || printf no)"
 
+# T-340 (clock): --bridge renders the context text twice (AGENTS.md, CLAUDE.md).
+# A synthetic `date` that advances one minute on EVERY clock read makes the
+# minute "turn" between the renders deterministically; both files must still
+# carry the same now line, i.e. the clock is read once per invocation.
+mkdir -p "$TMP/t340clk"
+printf '0\n' > "$TMP/t340clk/n"
+cat > "$TMP/t340clk/date" <<EOF
+#!/bin/sh
+case "\$1" in
+  +%H:%M|'+%Y-%m-%d %H:%M %u')
+    n=\$(cat "$TMP/t340clk/n"); n=\$((n + 1)); printf '%s\n' "\$n" > "$TMP/t340clk/n"
+    m=\$(printf '%02d' "\$n")
+    if [ "\$1" = +%H:%M ]; then printf '10:%s\n' "\$m"
+    else printf '2026-01-05 10:%s 1\n' "\$m"; fi
+    exit 0 ;;
+esac
+exec $(command -v date) "\$@"
+EOF
+chmod +x "$TMP/t340clk/date"
+PATH="$TMP/t340clk:$PATH" QUIPU_VAULT="$TMP/vbr2" QUIPU_LANG=en sh "$ROOT/knotlog" context --bridge >/dev/null 2>&1
+t; assert_eq "T-340: --bridge: both files carry the same now line when the minute turns between renders" 'yes' \
+  "$(a=$(grep -m1 '2026-01-05 10:' "$TMP/vbr2/AGENTS.md")
+     c=$(grep -m1 '2026-01-05 10:' "$TMP/vbr2/CLAUDE.md")
+     [ -n "$a" ] && [ "$a" = "$c" ] && printf yes || printf no)"
+
 # T-341: user-written text outside the markers survives in CLAUDE.md. This is
 # the file most likely to hold hand-written project instructions (a real
 # vault has a 38 KB one), so the bridge must never clobber it.
@@ -6989,25 +7126,41 @@ for b in sh tar gzip grep sed rm mkdir chmod ls dirname cat mv env touch; do
   case $p in
     */*)
       case $(uname -s) in
-        # MSYS PATH search resolves name -> name.exe; an extensionless copy
-        # of a PE binary is never found there (T-377 died with 127 on the
-        # very first lookup), so on Windows the tools ship under .exe names.
-        MINGW*|MSYS*|CYGWIN*) cp -f "$p" "$B7W/$b.exe" ;;
+        # Copies of MSYS executables outside the Git tree die with rc=127 at
+        # start-up (windows-latest, T-377), DLLs beside them or not. So on
+        # Windows each tool is a #!/bin/sh wrapper that execs the original
+        # from its installed location; the restricted PATH stays restricted.
+        MINGW*|MSYS*|CYGWIN*) mk_tool_wrapper "$B7W" "$b" "$p" ;;
         *) ln -sf "$p" "$B7W/$b" ;;
       esac ;;
   esac
 done
 case $(uname -s) in
-  # MSYS binaries load their runtime DLLs from the directory next to the
-  # executable (the loader, not PATH); with a restricted PATH the copies in
-  # B7W cannot see /usr/bin, so the runtime must ship with the tools
-  # (T-377 died with 127 on the very first copied binary otherwise).
-  MINGW*|MSYS*|CYGWIN*) for _dll in /usr/bin/msys-*.dll; do
-      [ -f "$_dll" ] && cp -f "$_dll" "$B7W/"
-    done ;;
+  MINGW*|MSYS*|CYGWIN*) chmod +x "$B7W"/* ;;
   *) : ;;
 esac
-cat > "$B7W/wget" <<'EOF'
+case $(uname -s) in
+  MINGW*|MSYS*|CYGWIN*)
+    # Windows command lookup needs a real PE executable; a shell script named
+    # wget or wget.exe is not an executable shim in Git Bash.
+    B7_WGET="$B7W/wget.exe"
+    cat > "$B7/wget-shim.cs" <<'EOF'
+using System;
+using System.IO;
+class WgetShim {
+  static int Main(string[] args) {
+    try {
+      if (args.Length != 4 || args[0] != "-qO" || args[2] != "--") return 2;
+      File.Copy(new Uri(args[3]).LocalPath, args[1], true);
+      return 0;
+    } catch { return 1; }
+  }
+}
+EOF
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ROOT/tests/ci/compile-wget-shim.ps1" "$B7/wget-shim.cs" "$B7_WGET" || exit 1 ;;
+  *)
+    B7_WGET="$B7W/wget"
+    cat > "$B7_WGET" <<'EOF'
 #!/bin/sh
 # emulates: wget -qO <out> -- <file://url>; the drive-letter form (native
 # curl on Windows) strips one slash more than the POSIX form
@@ -7017,7 +7170,8 @@ case $4 in
   *) exit 1 ;;
 esac
 EOF
-chmod +x "$B7W/wget"
+    chmod +x "$B7_WGET" ;;
+esac
 : > "$B7/calls"
 rm -f "$B7/mock-ran"
 t; PATH="$B7W" GITHUB_RELEASE_URL="$B7URL/good.tar.gz" \
@@ -7040,10 +7194,10 @@ t; assert_eq "B7 T-378: the default URL is the pinned GitHub release archive" 'y
 t; assert_eq "B7 T-378: README leads Install with the one-line command" 'yes' \
   "$(grep -qF 'curl -fsSL https://raw.githubusercontent.com/MSelmanSonmez/Knotlog/main/install.sh | sh' \
      "$ROOT/README.md" && printf yes || printf no)"
-t; assert_eq "release 1.7.0: update defaults point at MSelmanSonmez/Knotlog" 'yes' \
+t; assert_eq "release 2.0.0: update defaults point at MSelmanSonmez/Knotlog" 'yes' \
   "$(grep -qF 'https://api.github.com/repos/MSelmanSonmez/Knotlog/releases/latest' "$ROOT/knotlog" \
      && grep -qF 'https://github.com/MSelmanSonmez/Knotlog/releases/download/v$_q_up_latest/knotlog-$_q_up_latest.tar.gz' "$ROOT/knotlog" \
-     && grep -qF 'archive/refs/tags/v1.7.0.tar.gz' "$INST" && printf yes || printf no)"
+     && grep -qF 'archive/refs/tags/v2.0.0.tar.gz' "$INST" && printf yes || printf no)"
 t; assert_eq "release 1.1.1: no shipped file mentions SelmanBuilds" '' \
   "$(cd "$ROOT" && grep -rIil selmanbuilds . --exclude-dir=.git --exclude-dir=tests \
      --exclude=ORCHESTRATOR_LOG.md --exclude='CHANGELOG*' 2>/dev/null)"
@@ -7192,25 +7346,52 @@ assert_eq "D2 T-385: excluded shapes and existing paths exit 0" '0' "$RC"
 t; assert_eq "D2 T-385: no path row for excluded shapes or existing targets" '0' \
   "$(awk -F"$TAB" -v n="$(mtr doc_paths)" '$2 == n { c++ } END { print c + 0 }' "$TMP/td2x.out")"
 
-# T-386 (D3): the live/historical split inside Son-Oturum. A dead path in an
+# T-386 (D3, Y3): the live/historical split inside a hand-kept Son-Oturum.md,
+# whose NEWEST block is on top (the first "## " section). A dead path in an
 # OLD block is history and stays silent; the same dead path in the NEWEST
-# block (the last "## " section) warns. Both halves tested, in order.
+# block warns. Both halves tested, in order.
 mkenmem td3 tr
+# Default (no session_hand): Son-Oturum.md is a managed file, the LAST "## "
+# block is the newest, so a dead path only in the FIRST block is history.
 cat > "$TMP/td3/Son-Oturum.md" <<'EOF'
-## 2026-09-01
+## 2026-09-02
 
 eski blok `🗂️ Projeler/OlmayanProje/eski.md`
 
+## 2026-09-03
+
+yeni blok
+EOF
+t; (cd "$TMP/td3" && "$ROOT/knotlog" doctor) >"$TMP/td3d.out" 2>&1
+assert_eq "D3 session_hand default off: the last block is the newest, a dead path in the first is silent" '0' \
+  "$(awk -F"$TAB" -v n="$(mtr doc_paths)" '$2 == n { c++ } END { print c + 0 }' "$TMP/td3d.out")"
+# Opt in: the FIRST heading is the live block, so the same file now warns.
+printf 'session_hand=1\n' >> "$TMP/td3/.knotlog/config"
+t; (cd "$TMP/td3" && "$ROOT/knotlog" doctor) >"$TMP/td3o.out" 2>&1
+assert_eq "D3 session_hand=1: the first block is the newest, the same dead path warns" 'yes' \
+  "$([ "$(awk -F"$TAB" -v n="$(mtr doc_paths)" '$2 == n { c++ } END { print c + 0 }' "$TMP/td3o.out")" -gt 0 ] && printf yes || printf no)"
+cat > "$TMP/td3/Son-Oturum.md" <<'EOF'
 ## 2026-09-02
 
 yeni blok
+
+## 2026-09-01
+
+eski blok `🗂️ Projeler/OlmayanProje/eski.md`
 EOF
 t; (cd "$TMP/td3" && "$ROOT/knotlog" doctor) >"$TMP/td3a.out" 2>&1; RC=$?
 assert_eq "D3 T-386: a dead path in the historical block exits 0" '0' "$RC"
 t; assert_eq "D3 T-386: the historical block produces no path row" '0' \
   "$(awk -F"$TAB" -v n="$(mtr doc_paths)" '$2 == n { c++ } END { print c + 0 }' "$TMP/td3a.out")"
-cat >> "$TMP/td3/Son-Oturum.md" <<'EOF'
+cat > "$TMP/td3/Son-Oturum.md" <<'EOF'
+## 2026-09-02
+
+yeni blok
 ayni olumlu yol `🗂️ Projeler/OlmayanProje/eski.md` en yeni blokta
+
+## 2026-09-01
+
+eski blok `🗂️ Projeler/OlmayanProje/eski.md`
 EOF
 t; (cd "$TMP/td3" && "$ROOT/knotlog" doctor) >"$TMP/td3b.out" 2>&1; RC=$?
 assert_eq "D3 T-386: the same path in the newest block warns, exit stays 0" '0' "$RC"
@@ -7703,19 +7884,19 @@ t; OUT416=$(QUIPU_VAULT="$TMP/vf416" sh "$ROOT/knotlog" init --no-prompt 2>&1); 
 assert_eq "B5 T-416: init exits 0" '0' "$RC"
 t; assert_eq "B5 T-416: init prints the facts line" 'yes' \
   "$(printf '%s\n' "$OUT416" | grep -qF "$(mtr init_facts)" && printf yes || printf no)"
-t; assert_eq "B5 T-416: Gerçekler.md exists at the vault root" 'yes' \
-  "$([ -f "$TMP/vf416/Gerçekler.md" ] && printf yes || printf no)"
+t; assert_eq "B5 T-416: Temeller.md exists at the vault root (Y7)" 'yes' \
+  "$([ -f "$TMP/vf416/Temeller.md" ] && [ ! -f "$TMP/vf416/Gerçekler.md" ] && printf yes || printf no)"
 t; assert_eq "B5 T-416: the seed is byte-identical to the tr template" 'yes' \
-  "$(cmp -s "$TMP/vf416/Gerçekler.md" "$ROOT/templates/tr/facts.md" && printf yes || printf no)"
-printf -- '- Karar: test gerçeği\n' >> "$TMP/vf416/Gerçekler.md"
+  "$(cmp -s "$TMP/vf416/Temeller.md" "$ROOT/templates/tr/facts.md" && printf yes || printf no)"
+printf -- '- Karar: test gerçeği\n' >> "$TMP/vf416/Temeller.md"
 t; OUT416B=$(QUIPU_VAULT="$TMP/vf416" sh "$ROOT/knotlog" init --no-prompt 2>&1)
 assert_eq "B5 T-416: the second init is idempotent" "$(mtr init_idem)" \
   "$(printf '%s\n' "$OUT416B" | head -n1)"
 t; assert_eq "B5 T-416: the edited facts file is never overwritten" 'yes' \
-  "$(grep -qF 'test gerçeği' "$TMP/vf416/Gerçekler.md" && printf yes || printf no)"
+  "$(grep -qF 'test gerçeği' "$TMP/vf416/Temeller.md" && printf yes || printf no)"
 
 # T-417: the resolver tolerates the other language's spelling -- a tr vault
-# already holding Facts.md keeps it; init must NOT seed a fresh Gerçekler.md
+# already holding Facts.md keeps it; init must NOT seed a fresh Temeller.md
 # next to it (two live fact files are the disease the rules template's
 # record-discipline block forbids).
 mkvault vf417
@@ -7723,7 +7904,7 @@ printf 'lang=tr\n' > "$TMP/vf417/.knotlog/config"
 printf '# Facts\n- Decision: kept\n' > "$TMP/vf417/Facts.md"
 t; OUT417=$(QUIPU_VAULT="$TMP/vf417" sh "$ROOT/knotlog" init --no-prompt 2>&1)
 assert_eq "B5 T-417: an existing Facts.md wins over the localized seed" 'yes' \
-  "$([ ! -f "$TMP/vf417/Gerçekler.md" ] && printf yes || printf no)"
+  "$([ ! -f "$TMP/vf417/Temeller.md" ] && [ ! -f "$TMP/vf417/Gerçekler.md" ] && printf yes || printf no)"
 t; assert_eq "B5 T-417: no facts line when a facts file already exists" 'no' \
   "$(printf '%s\n' "$OUT417" | grep -qF "$(mtr init_facts)" && printf yes || printf no)"
 
@@ -7789,7 +7970,7 @@ t; assert_eq "B5 T-422: doctor prints the seeded count" 'yes' \
   "$( (cd "$TMP/vf422" && "$ROOT/knotlog" doctor) 2>&1 | \
      awk -F"$TAB" -v s="$(mtr doc_ok)" -v d="$(memfmt tr doc_facts_n 2)" \
          '$1 == s && $2 == "facts" && $3 == d { f = 1 } END { exit !f }' && printf yes || printf no)"
-printf -- '- Karar: bir gerçek daha\n' >> "$TMP/vf422/Gerçekler.md"
+printf -- '- Karar: bir gerçek daha\n' >> "$TMP/vf422/Temeller.md"
 t; assert_eq "B5 T-422: the count follows the file" 'yes' \
   "$( (cd "$TMP/vf422" && "$ROOT/knotlog" doctor) 2>&1 | \
      awk -F"$TAB" -v d="$(memfmt tr doc_facts_n 3)" \
@@ -7810,7 +7991,7 @@ t; assert_eq "B5 T-422: the count follows the file" 'yes' \
 mkvault vf423
 printf 'lang=tr\n' > "$TMP/vf423/.knotlog/config"
 QUIPU_VAULT="$TMP/vf423" sh "$ROOT/knotlog" init --no-prompt >/dev/null 2>&1
-printf -- '- Karar: %s\n' "$(printf 'a%.0s' $(seq 1 160))" >> "$TMP/vf423/Gerçekler.md"
+printf -- '- Karar: %s\n' "$(printf 'a%.0s' $(seq 1 160))" >> "$TMP/vf423/Temeller.md"
 awk 'BEGIN { for (i = 1; i <= 60; i++) printf "thread line %03d padding padding padding\n", i }' \
   > "$TMP/vf423/Konular.md"
 t; CTX423=$(QUIPU_CTX_MAX=800 QUIPU_VAULT="$TMP/vf423" sh "$ROOT/knotlog" context); RC=$?
@@ -8768,7 +8949,7 @@ t; assert_eq "T-486: no truncation marker appears" 'no' \
 
 # T-487 (regression): a small, well-under-cap activity section is
 # byte-identical to a direct header+log+digest reconstruction built from
-# the SAME digest.awk this feature reuses -- proving the cap is a true
+# the SAME context-mode digest.awk this feature reuses -- proving the cap is a true
 # no-op below the threshold (the ordinary case for every existing vault).
 mkvault vact487
 QUIPU_VAULT="$TMP/vact487" sh "$ROOT/knotlog" capture --event PostToolUse --tool Edit --path a.md >/dev/null 2>&1
@@ -8777,7 +8958,7 @@ LOG487="$TMP/vact487/.knotlog/activity.log"
 {
   mi18n en ctx_activity
   cat "$LOG487"
-  awk -f "$ROOT/lib/digest.awk" "$LOG487"
+  Q_DG_VAULT="$TMP/vact487" awk -v ctx=1 -v maxrows=15 -f "$ROOT/lib/digest.awk" "$LOG487"
 } > "$TMP/vact487-expected.txt"
 QUIPU_LANG=en QUIPU_VAULT="$TMP/vact487" "$ROOT/knotlog" context | \
   awk -v s="$(mi18n en ctx_activity)" -v e="$(mi18n en ctx_index)" '$0==s{f=1} $0==e{f=0} f' \
@@ -9125,7 +9306,7 @@ t; UPD509=$(QUIPU_LANG=en QUIPU_RELEASE_API_URL="$FIXURL/release-current.json" \
   sh "$ROOT/knotlog" update --check); RC509=$?
 t; assert_eq "T-509: already up to date exits 0" '0' "$RC509"
 t; assert_eq "T-509: up-to-date names the current version" 'yes' \
-  "$(printf '%s\n' "$UPD509" | grep -qF '1.7.0' && printf yes || printf no)"
+  "$(printf '%s\n' "$UPD509" | grep -qF '2.0.0' && printf yes || printf no)"
 t; assert_eq "T-509: up-to-date identifies this checkout as git" 'yes' \
   "$(printf '%s\n' "$UPD509" | grep -qF 'git' && printf yes || printf no)"
 
@@ -9152,7 +9333,7 @@ t; UPD510=$(QUIPU_LANG=en QUIPU_RELEASE_API_URL="$FIXURL/release-newer.json" \
   sh "$ROOT/knotlog" update --check); RC510=$?
 t; assert_eq "T-510: newer release exits 0" '0' "$RC510"
 t; assert_eq "T-510: newer release names the current version" 'yes' \
-  "$(printf '%s\n' "$UPD510" | grep -qF '1.7.0' && printf yes || printf no)"
+  "$(printf '%s\n' "$UPD510" | grep -qF '2.0.0' && printf yes || printf no)"
 t; assert_eq "T-510: newer release names the new version" 'yes' \
   "$(printf '%s\n' "$UPD510" | grep -qF '2.8.0' && printf yes || printf no)"
 
@@ -9185,8 +9366,8 @@ t; assert_eq "T-511: 2.9.0 vs 1.1.1 correctly stays noop (older release)" 'yes' 
 # itself can stay $ROOT/knotlog.
 TARBALLHOME="$TMP/tarballhome"
 mkdir -p "$TARBALLHOME"
-cp -r "$ROOT/lib" "$TARBALLHOME/lib"
-cp -r "$ROOT/i18n" "$TARBALLHOME/i18n"
+cp -R "$ROOT/lib" "$TARBALLHOME/lib"
+cp -R "$ROOT/i18n" "$TARBALLHOME/i18n"
 t; assert_eq "T-512 setup: the scratch checkout has no .git" 'no' \
   "$([ -d "$TARBALLHOME/.git" ] && printf yes || printf no)"
 t; UPD512=$(QUIPU_LANG=en QUIPU_HOME="$TARBALLHOME" \
@@ -9250,7 +9431,7 @@ t; assert_eq "T-516: stray positional argument is named in the error" 'yes' \
 # fail on a missing shipped file unrelated to what a given test checks.
 _q_seed_checkout() {
   mkdir -p "$1"
-  cp -r "$ROOT/fold" "$ROOT/i18n" "$ROOT/layout" "$ROOT/lib" "$ROOT/persona" \
+  cp -R "$ROOT/fold" "$ROOT/i18n" "$ROOT/layout" "$ROOT/lib" "$ROOT/persona" \
     "$ROOT/templates" "$ROOT/tone" "$ROOT/icon" "$1/"
   cp "$ROOT/repair-hooks" "$ROOT/repair-hooks.ps1" "$1/"
   sed "s/^_q_version=.*\$/_q_version=$2/" "$ROOT/knotlog" > "$1/knotlog"
@@ -10154,7 +10335,7 @@ HXM="$TMP/hx-mid/Quipu"
 _q_seed_checkout "$HXM" 2.7.3
 rm -f "$HXM/lib/block.awk"
 printf 'stale\n' > "$HXM/lib/only-in-the-old-install.awk"
-cp -r "$HXM" "$TMP/hx-mid-snapshot"
+cp -R "$HXM" "$TMP/hx-mid-snapshot"
 t; QUIPU_LANG=en QUIPU_HOME="$HXM" QUIPU_RELEASE_API_URL="$FIXURL/release-newer.json" \
   QUIPU_UPDATE_TARBALL_URL="$UPDTARURL/update-new.tar.gz" \
   sh "$ROOT/knotlog" update --apply >/dev/null 2>&1; RC668=$?
@@ -10189,7 +10370,7 @@ printf '# local edit\n' >> "$HXE/knotlog"
 printf '# local edit\n' >> "$HXE/lib/index.awk"
 mkdir -p "$HXE/mine"
 printf 'my own file\n' > "$HXE/mine/notes.txt"
-cp -r "$HXE" "$TMP/hx-edit-snapshot"
+cp -R "$HXE" "$TMP/hx-edit-snapshot"
 t; QUIPU_LANG=en QUIPU_HOME="$HXE" QUIPU_RELEASE_API_URL="$FIXURL/release-newer.json" \
   QUIPU_UPDATE_TARBALL_URL="$UPDTARURL/update-new.tar.gz" \
   sh "$ROOT/knotlog" update --apply >/dev/null 2>&1; RC670=$?
@@ -10684,10 +10865,10 @@ rot_apply() { # $1 = checkout, $2 = target version
 RH="$ROT/home/Quipu"
 _q_seed_checkout "$RH" 2.7.3
 printf 'edit-a\n' >> "$RH/i18n/en.txt"
-cp -r "$RH" "$ROT/snap-a"
+cp -R "$RH" "$ROT/snap-a"
 rot_apply "$RH" 2.8.0
 printf 'edit-b\n' >> "$RH/i18n/en.txt"
-cp -r "$RH" "$ROT/snap-b"
+cp -R "$RH" "$ROT/snap-b"
 rot_apply "$RH" 2.9.0
 t; assert_eq "T-702: second --apply: .knotlog-previous is the tree before it, byte for byte" 'yes' \
   "$(diff -r "$ROT/snap-b" "$RH.knotlog-previous" >/dev/null 2>&1 && printf yes || printf no)"
@@ -10840,7 +11021,7 @@ echo 'tracked' > "$TMP/tbase/tracked.md"
 (cd "$TMP/tbase" && git add -A && GIT_COMMITTER_DATE="@$OLD_INIT" GIT_AUTHOR_DATE="@$OLD_INIT" git commit -m "init" --quiet)
 
 # (a) not taze -> sessiz
-cp -r "$TMP/tbase" "$TMP/t713"
+cp -R "$TMP/tbase" "$TMP/t713"
 touch "$TMP/t713/700-Sessions/$D_TODAY.md"
 t; OUT_713=$(QUIPU_VAULT="$TMP/t713" sh "$ROOT/knotlog" context --json UserPromptSubmit)
 assert_eq "T-713 (a): fresh note -> UserPromptSubmit has no checkpoint due" 'no' \
@@ -10849,7 +11030,7 @@ t; OUT_713_STOP=$(printf '{}' | QUIPU_VAULT="$TMP/t713" sh "$ROOT/knotlog" conte
 assert_eq "T-713 (a): fresh note -> Stop outputs nothing" '' "$OUT_713_STOP"
 
 # (b) not eski, iş yok -> sessiz
-cp -r "$TMP/tbase" "$TMP/t714"
+cp -R "$TMP/tbase" "$TMP/t714"
 touch_at "$OLD_NOTE" "$TMP/t714/700-Sessions/$D_TODAY.md"
 t; OUT_714=$(QUIPU_VAULT="$TMP/t714" sh "$ROOT/knotlog" context --json UserPromptSubmit)
 assert_eq "T-714 (b): old note, no new work -> UserPromptSubmit silent" 'no' \
@@ -10858,7 +11039,7 @@ t; OUT_714_STOP=$(printf '{}' | QUIPU_VAULT="$TMP/t714" sh "$ROOT/knotlog" conte
 assert_eq "T-714 (b): old note, no new work -> Stop silent" '' "$OUT_714_STOP"
 
 # (c) not eski + nottan yeni commit -> UserPromptSubmit metni var, Stop decision:block
-cp -r "$TMP/tbase" "$TMP/t715"
+cp -R "$TMP/tbase" "$TMP/t715"
 touch_at "$OLD_NOTE" "$TMP/t715/700-Sessions/$D_TODAY.md"
 echo 'new work' > "$TMP/t715/work.md"
 (cd "$TMP/t715" && git add work.md && git commit -m "new work" --quiet)
@@ -10872,7 +11053,7 @@ assert_eq "T-715 (c): old note + newer commit -> Stop blocks" 'yes' \
   "$(printf '%s\n' "$OUT_715_STOP" | grep -qF '"decision":"block"' && printf yes || printf no)"
 
 # (d) not eski + nottan yeni değişmiş izlenen dosya -> aynı
-cp -r "$TMP/tbase" "$TMP/t716"
+cp -R "$TMP/tbase" "$TMP/t716"
 touch_at "$OLD_NOTE" "$TMP/t716/700-Sessions/$D_TODAY.md"
 echo 'more tracked work' >> "$TMP/t716/tracked.md"
 t; OUT_716_NUDGE=$(QUIPU_VAULT="$TMP/t716" QUIPU_LANG=en sh "$ROOT/knotlog" context --json UserPromptSubmit)
@@ -10893,7 +11074,7 @@ t; OUT_716_STOP_REPEAT=$(printf '{}' | QUIPU_VAULT="$TMP/t716" QUIPU_LANG=en sh 
 assert_eq "T-717 (e): immediate second Stop -> suppressed by throttle (silent)" '' "$OUT_716_STOP_REPEAT"
 
 # (f) stop_hook_active:true -> sessiz
-cp -r "$TMP/tbase" "$TMP/t718"
+cp -R "$TMP/tbase" "$TMP/t718"
 touch_at "$OLD_NOTE" "$TMP/t718/700-Sessions/$D_TODAY.md"
 echo 'new work' > "$TMP/t718/work.md"
 (cd "$TMP/t718" && git add work.md && git commit -m "new work" --quiet)
@@ -11126,7 +11307,7 @@ assert_eq "T-750: gemini adapter has balanced braces and BeforeAgent/AfterTool k
   "$(o=$(tr -cd '{' < "$ROOT/adapters/gemini/settings.json" | wc -c); c=$(tr -cd '}' < "$ROOT/adapters/gemini/settings.json" | wc -c); [ "$o" -eq "$c" ] && grep -qF '"BeforeAgent"' "$ROOT/adapters/gemini/settings.json" && grep -qF '"AfterTool"' "$ROOT/adapters/gemini/settings.json" && printf yes || printf no)"
 
 # T-751: BeforeAgent (Gemini) runs the checkpoint reminder like UserPromptSubmit does.
-cp -r "$TMP/tbase" "$TMP/t751"
+cp -R "$TMP/tbase" "$TMP/t751"
 touch_at "$OLD_NOTE" "$TMP/t751/700-Sessions/$D_TODAY.md"
 echo 'gemini work' > "$TMP/t751/work.md"
 (cd "$TMP/t751" && git add work.md && git commit -m "gemini work" --quiet)
@@ -11967,9 +12148,8 @@ assert_eq "T-849: migrate --apply rewrites the hook command in .agents/hooks.jso
   "$(grep -qF 'KNOTLOG_HOOK=1 knotlog context --json Stop --antigravity' "$TMP/ag849/.agents/hooks.json" && ! grep -qF QUIPU_HOOK "$TMP/ag849/.agents/hooks.json" && printf yes || printf no)"
 
 # ---- T-850..T-853: remember is silent on stdout in hook mode -----------------
-# Every adapter chains `KNOTLOG_HOOK=1 knotlog remember && ... context --json
-# SessionStart`; the agent reads that stdout as one JSON object, so remember
-# may not print anything there. Own fixtures under $TMP/rm85*; helpers local.
+# SessionStart runs remember before context, either through hook-session-start
+# or the legacy chain. The agent reads stdout as one JSON object. Own fixtures under $TMP/rm85*; helpers local.
 rm85_vault() { # dir [log] -> a git-less vault; "log" = one pending activity line (remember has work)
   rm -rf "$1"; mkdir -p "$1/.knotlog" "$1/700-Sessions"
   printf 'layout=plain\nlang=en\n' > "$1/.knotlog/config"
@@ -11995,7 +12175,7 @@ assert_eq "T-852 (c): remember outside hook mode still reports the note it wrote
 mkdir -p "$TMP/rm85bin"
 printf '#!/bin/sh\nexec sh "%s/knotlog" "$@"\n' "$ROOT" > "$TMP/rm85bin/knotlog"; chmod +x "$TMP/rm85bin/knotlog"
 for _rm_a in claude-code.json codex/hooks.json gemini/settings.json cursor/hooks.json antigravity/hooks.json; do
-  _rm_cmd=$(grep -m1 '"command": "[^"]*context --json SessionStart' "$ROOT/adapters/$_rm_a" | sed 's/.*"command": "\([^"]*\)".*/\1/')
+  _rm_cmd=$(grep -m1 -E '"command": "[^"]*(context --json SessionStart|hook-session-start)' "$ROOT/adapters/$_rm_a" | sed 's/.*"command": "\([^"]*\)".*/\1/')
   for _rm_k in idle log; do
     rm85_vault "$TMP/rm85b" "$_rm_k"
     t; _rm_out=$(QUIPU_LANG=en QUIPU_VAULT="$TMP/rm85b" PATH="$TMP/rm85bin:$PATH" sh -c "$_rm_cmd" 2>/dev/null </dev/null)
@@ -12733,7 +12913,7 @@ t; assert_eq "T-1000: every i18n/*.txt has the key set of en.txt" '' \
      done)"
 XXH="$TMP/xxhome"
 mkdir -p "$XXH"
-for _d in lib i18n fold layout persona templates tone flair icon hooks adapters; do cp -r "$ROOT/$_d" "$XXH/$_d"; done
+for _d in lib i18n fold layout persona templates tone flair icon hooks adapters; do cp -R "$ROOT/$_d" "$XXH/$_d"; done
 cp "$ROOT/knotlog" "$ROOT/repair-hooks" "$ROOT/repair-hooks.ps1" "$XXH/"
 sed 's/^usage_help=.*/&  XXMARK/' "$ROOT/i18n/en.txt" > "$XXH/i18n/xx.txt"
 xx_run() { # language vault args...
@@ -12811,7 +12991,7 @@ if [ "$TRUE_SYMLINKS" -eq 1 ]; then
     --no-prompt --user L20 --force >"$TMP/l20-a.out" 2>"$TMP/l20-a.err"; IRC=$?
   assert_install_rc "T-1020: --force replaces a foreign symlink (exit 0)" '0' "$IRC" "$TMP/l20-a.err"
   t; assert_eq "T-1020: the link now runs this knotlog; its old target is untouched" 'yes' \
-    "$([ -L "$L20_BIN/knotlog" ] && [ "$(PATH="$L20_BIN:$INSTALL_TOOLS" "$L20_BIN/knotlog" --version)" = 'knotlog 1.7.0' ] \
+    "$([ -L "$L20_BIN/knotlog" ] && [ "$(PATH="$L20_BIN:$INSTALL_TOOLS" "$L20_BIN/knotlog" --version)" = 'knotlog 2.0.0' ] \
        && [ "$(cat "$L20_TGT")" = 'dev checkout' ] && printf yes || printf no)"
 
   _l20_setup b
@@ -13034,8 +13214,47 @@ t; assert_eq "T-1064: tone=kaomoji alone keeps its text in context and the bridg
   "$(fl_ctx vbr4 | grep -qF -- "$KP" && printf yes) $(grep -qF -- "$KP" "$TMP/vbr4/AGENTS.md" && printf yes) $(grep -qF 'Kaomoji -- ' "$TMP/st1.out" && printf yes || printf no) $(grep -qF 'Choose 1-8' "$TMP/st1.out" && printf yes)"
 # A PATH with every host tool except the three clients, so the test holds on a machine that has them.
 mkdir -p "$TMP/ih-bin" "$TMP/ih-clean"
-for _d in $(printf '%s' "$INSTALL_TOOLS" | tr ':' ' '); do for _f in "$_d"/*; do case ${_f##*/} in opencode | windsurf | devin-desktop) ;; *) ln -s "$_f" "$TMP/ih-clean/${_f##*/}" 2>/dev/null ;; esac; done; done
-printf '#!/bin/sh\n' > "$TMP/ih-bin/opencode"; cp "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf"; chmod +x "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf"
+case $(uname -s) in
+  MINGW*|MSYS*|CYGWIN*)
+    # Copies of MSYS executables outside the Git tree die with rc=127 at
+    # start-up (windows-latest, T-1065: ih0 and ih1 both 127), so every tool is
+    # an extensionless wrapper that execs the original from its installed
+    # location. Wrapping (not using the real directories) keeps the negative
+    # control true on a machine whose own tool directories hold a client.
+    # The first directory wins, like PATH; clients, DLLs and non-executables
+    # are skipped; a trailing .exe is dropped so `command -v grep` finds it.
+    # INSTALL_TOOLS is split on ':' only (no space splitting). The suite's grep()
+    # function makes `command -v grep` print a bare name, so mk_install_tool_path
+    # adds the repo root as a "tool directory"; that one is not wrapped.
+    # The loop runs in a subshell so the IFS=: stays local to it.
+    _ih_root=$(cd "$ROOT" && pwd -P)
+    (
+    IFS=:
+    for _d in $INSTALL_TOOLS; do
+      case $_d in "$ROOT" | "$_ih_root") continue ;; esac
+      for _f in "$_d"/*; do
+        case ${_f##*/} in opencode | opencode.exe | windsurf | windsurf.exe | devin-desktop | devin-desktop.exe) continue ;; esac
+        case ${_f##*.} in dll|DLL) continue ;; esac
+        [ -f "$_f" ] || continue
+        [ -x "$_f" ] || continue
+        _n=${_f##*/}; _n=${_n%.exe}
+        [ -e "$TMP/ih-clean/$_n" ] && continue
+        mk_tool_wrapper "$TMP/ih-clean" "$_n" "$_f"
+      done
+    done
+    )
+    # The placeholder clients stay real PE files (a script named *.exe is not an
+    # executable in Git Bash): cat.exe copied straight from its original location.
+    # The product only discovers them; nothing runs them.
+    _ih_cat=$(command -v cat)
+    [ ! -f "$_ih_cat.exe" ] || _ih_cat=$_ih_cat.exe
+    cp -f "$_ih_cat" "$TMP/ih-bin/opencode.exe"
+    cp -f "$_ih_cat" "$TMP/ih-bin/windsurf.exe"
+    chmod +x "$TMP/ih-clean"/* ;;
+  *)
+    for _d in $(printf '%s' "$INSTALL_TOOLS" | tr ':' ' '); do for _f in "$_d"/*; do case ${_f##*/} in opencode | windsurf | devin-desktop) ;; *) ln -s "$_f" "$TMP/ih-clean/${_f##*/}" 2>/dev/null ;; esac; done; done
+    printf '#!/bin/sh\n' > "$TMP/ih-bin/opencode"; cp "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf"; chmod +x "$TMP/ih-bin/opencode" "$TMP/ih-bin/windsurf" ;;
+esac
 sm_inst ih0 PATH="$TMP/ih0-bin:$TMP/ih-clean"
 sm_inst ih1 PATH="$TMP/ih-bin:$TMP/ih1-bin:$TMP/ih-clean"
 t; assert_eq "T-1065: a client on PATH gets a Skipped line with its setup remedy; without it nothing is added" 'yes yes yes no no' \
@@ -13099,7 +13318,7 @@ printf '#!/bin/sh\necho "knotlog 1.1.1"\n' > "$SH72_OLD/knotlog"; chmod +x "$SH7
 mkvault vsh72; QUIPU_VAULT="$TMP/vsh72" sh "$ROOT/knotlog" init --plain --no-prompt --user Ada --lang en >/dev/null 2>&1
 SH72_DOC=$(PATH="$SH72_OLD:$INSTALL_TOOLS" QUIPU_VAULT="$TMP/vsh72" QUIPU_LANG=en sh "$ROOT/knotlog" doctor 2>&1); SH72_RC=$?
 t; assert_eq "T-1072: doctor warns (exit 0) when an older knotlog is first on PATH, naming its path and both versions" 'yes 0' \
-  "$(printf '%s\n' "$SH72_DOC" | grep -qF "warn	knotlog	hooks will run $SH72_OLD/knotlog (knotlog 1.1.1), but this is knotlog 1.7.0" && printf yes || printf no) $SH72_RC"
+  "$(printf '%s\n' "$SH72_DOC" | grep -qF "warn	knotlog	hooks will run $SH72_OLD/knotlog (knotlog 1.1.1), but this is knotlog 2.0.0" && printf yes || printf no) $SH72_RC"
 SH72_NOKL=$(printf '%s\n' "$INSTALL_TOOLS" | tr ':' '\n' | while IFS= read -r _d; do [ -e "$_d/knotlog" ] || printf '%s:' "$_d"; done)
 SH72_DOC=$(PATH="${SH72_NOKL%:}" QUIPU_VAULT="$TMP/vsh72" QUIPU_LANG=en sh "$ROOT/knotlog" doctor 2>&1)
 t; assert_eq "T-1072: doctor warns when knotlog is not on PATH at all" 'yes' \
@@ -13542,10 +13761,10 @@ fi
 # T-1118: a Turkish vault reads [olgu] and Tercih/Karar/Konvansiyon and writes (kaynak: ...).
 mkvault s118; QUIPU_VAULT="$TMP/s118" sh "$ROOT/knotlog" init --plain --no-prompt --user Ada --lang tr </dev/null >/dev/null 2>&1
 printf -- '- Karar: Quipu sıfır bağımlılıkla kalır [olgu]\n- Not: etiketsiz [olgu]\n' > "$TMP/s118/700-Sessions/2026-10-01.md"
-printf -- '- Karar: ÇEKİRDEK bir olgu [çekirdek]\n' >> "$TMP/s118/Gerçekler.md"
+printf -- '- Karar: ÇEKİRDEK bir olgu [çekirdek]\n' >> "$TMP/s118/Temeller.md"
 (DSL=tr; dsl s118 --apply) >/dev/null
 t; assert_eq "T-1118: tr vault: [olgu] moved with (kaynak: ...), untagged left, [çekirdek] reached the core block" '1 0 1' \
-  "$(grep -cF -- '- Karar: Quipu sıfır bağımlılıkla kalır (kaynak: 700-Sessions/2026-10-01.md)' "$TMP/s118/Gerçekler.md") $(grep -cF 'etiketsiz' "$TMP/s118/Gerçekler.md") $(grep -cF -- '- Karar: ÇEKİRDEK bir olgu (kaynak: Gerçekler.md)' "$TMP/s118/850-Companion/companion.md")"
+  "$(grep -cF -- '- Karar: Quipu sıfır bağımlılıkla kalır (kaynak: 700-Sessions/2026-10-01.md)' "$TMP/s118/Temeller.md") $(grep -cF 'etiketsiz' "$TMP/s118/Temeller.md") $(grep -cF -- '- Karar: ÇEKİRDEK bir olgu (kaynak: Temeller.md)' "$TMP/s118/850-Companion/companion.md")"
 
 # T-1119: a line written by `knotlog note` ("- HH:MM text") reaches the facts file without the clock stamp.
 sec_init s119
@@ -13797,6 +14016,99 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"k
 QUIPU_LANG=en QUIPU_VAULT="$TMP/b1plain" sh "$ROOT/knotlog" mcp < "$TMP/b1mcp.req" > "$TMP/b1mcp.out" 2>/dev/null
 t; assert_eq "T-1152: MCP knotlog_note on an overflowing vault is not an error and writes the line" 'yes yes' \
   "$(grep -qF '"isError":false' "$TMP/b1mcp.out" && printf yes || printf no) $(grep -rqF 'b1 mcp' "$TMP/b1plain" && printf yes || printf no)"
+
+# ---- note --thread / doctor budget with a root block (T-1153..T-1159) -------
+# When the root `Açık Konular.md` holds a threads block, context reads only the
+# block's lines: text and a pin outside the block are not charged, and doctor
+# and note --thread must measure exactly that (same bytes, same budget).
+ak_mk() { # name block-bytes config [pin-in-block-pad] [outside-pad] [pin-outside-pad]
+  mkvault "$1"; printf '%s\n' "$3" > "$TMP/$1/.knotlog/config"
+  _ak_b="$TMP/$1.blk"
+  if [ -n "${4:-}" ]; then
+    printf '%s\n' '<!-- knotlog:pin:start -->' '### Pinned' "- $(b1_x "$4")" '<!-- knotlog:pin:end -->' > "$_ak_b"
+  else
+    : > "$_ak_b"
+  fi
+  printf '%s\n' '### Active threads' '- a' '### Closed threads' >> "$_ak_b"
+  _ak_n=$(($2 - $(wc -c < "$_ak_b") - 3))
+  printf '%s\n' "- $(b1_x "$_ak_n")" >> "$_ak_b"
+  {
+    printf '%s\n' '# Open threads'
+    if [ -n "${6:-}" ]; then
+      printf '%s\n' '<!-- knotlog:pin:start -->' '### Outside pin' "- $(b1_x "$6")" '<!-- knotlog:pin:end -->'
+    fi
+    printf '%s\n' '<!-- knotlog:threads:start -->'
+    cat "$_ak_b"
+    printf '%s\n' '<!-- knotlog:threads:end -->'
+    if [ -n "${5:-}" ]; then
+      printf '%s\n' '### Outside heading' "- $(b1_x "$5")"
+    fi
+  } > "$TMP/$1/Açık Konular.md"
+}
+ak_note() { # name [env...] -- note --thread against the root block file
+  _ak_v=$1; shift
+  env QUIPU_LANG=en QUIPU_VAULT="$TMP/$_ak_v" "$@" sh "$ROOT/knotlog" note --thread "b1 note" \
+    </dev/null >"$TMP/$_ak_v.out" 2>"$TMP/$_ak_v.err"
+}
+AK_F='Açık Konular.md'
+
+ak_mk akprobe 3000 ctx_max=600
+AK_BUD=$(b1_bud akprobe)
+t; assert_eq "T-1153: the block probe yields a doctor budget above the fixture sizes" 'yes' \
+  "$([ -n "$AK_BUD" ] && [ "$AK_BUD" -gt 300 ] && printf yes || printf no)"
+: "${AK_BUD:=0}"
+t; assert_eq "T-1153: doctor charges the block lines only, not the whole probe file" 'yes' \
+  "$(QUIPU_LANG=en QUIPU_VAULT="$TMP/akprobe" sh "$ROOT/knotlog" doctor </dev/null 2>&1 | grep -qF "$(memfmt en doc_threads_overflow "$AK_F" 3000 "$AK_BUD" $(((3000 - AK_BUD) * 100 / 3000)))" && printf yes || printf no)"
+
+# T-1154: positive -- a small block with a large text outside it fits; the
+# whole file is far over the budget, so only block-only counting accepts it.
+ak_mk akfit $((AK_BUD - 200)) ctx_max=600 "" 5000
+ak_note akfit; R1154=$?
+t; assert_eq "T-1154: block fits, outside text is huge: note --thread exits 0 and the file grows by the line" "0 yes" \
+  "$R1154 $([ "$(wc -c < "$TMP/akfit/$AK_F" | tr -d ' ')" -gt 5000 ] && grep -qF 'b1 note' "$TMP/akfit/$AK_F" && [ ! -s "$TMP/akfit.err" ] && printf yes || printf no)"
+t; assert_eq "T-1154: doctor prints no overflow row for that file either" 'no' \
+  "$(QUIPU_LANG=en QUIPU_VAULT="$TMP/akfit" sh "$ROOT/knotlog" doctor </dev/null 2>&1 | grep -qF "$(mi18n en doc_threads_overflow | awk -F'%[sd]' '{print $3}')" && printf yes || printf no)"
+
+# T-1155: negative -- the block itself is over; a tiny outside text does not
+# help, and the refusal reports block bytes (candidate block, line included).
+ak_mk akover $((AK_BUD - 5)) ctx_max=600 "" 10
+C1155=$(b1_ck "$TMP/akover/$AK_F")
+ak_note akover; R1155=$?
+t; assert_eq "T-1155: block past the budget: exit 3, file byte-identical, exact block-only message" '3 yes yes' \
+  "$R1155 $([ "$(b1_ck "$TMP/akover/$AK_F")" = "$C1155" ] && printf yes || printf no) $([ "$(cat "$TMP/akover.err")" = "$(memfmt en err_budget_full "$AK_F" $((AK_BUD - 5 + B1_L)) "$AK_BUD" $((B1_L - 5)))" ] && [ ! -s "$TMP/akover.out" ] && printf yes || printf no)"
+
+# T-1156: the exact boundary, with outside text present.
+ak_mk akeq $((AK_BUD - B1_L)) ctx_max=600 "" 3000
+ak_note akeq; R1156A=$?
+ak_mk akeq1 $((AK_BUD - B1_L + 1)) ctx_max=600 "" 3000
+C1156=$(b1_ck "$TMP/akeq1/$AK_F")
+ak_note akeq1; R1156B=$?
+t; assert_eq "T-1156: landing exactly on the budget is accepted, one byte over is refused untouched" '0 3 yes' \
+  "$R1156A $R1156B $([ "$(b1_ck "$TMP/akeq1/$AK_F")" = "$C1156" ] && printf yes || printf no)"
+
+# T-1157: doctor warns on a block that overflows even with a small outside text,
+# with the block-only size, and stays silent when only the outside text is big.
+ak_mk akdoc $((AK_BUD + 400)) ctx_max=600 "" 10
+t; assert_eq "T-1157: doctor reports the block's own size and the real budget" 'yes' \
+  "$(QUIPU_LANG=en QUIPU_VAULT="$TMP/akdoc" sh "$ROOT/knotlog" doctor </dev/null 2>&1 | grep -qF "$(memfmt en doc_threads_overflow "$AK_F" $((AK_BUD + 400)) "$AK_BUD" $((400 * 100 / (AK_BUD + 400))))" && printf yes || printf no)"
+
+# T-1158: a pin inside the block is charged once; a pin outside the block is
+# not part of the context at all and charges nothing.
+ak_mk akpinprobe 3000 ctx_max=800 400
+AK_PBUD=$(b1_bud akpinprobe); : "${AK_PBUD:=0}"
+ak_mk akpin 600 ctx_max=800 400
+ak_note akpin; R1158A=$?
+t; assert_eq "T-1158: pin in block: block exceeds the budget but its croppable part fits: accepted" 'yes 0' \
+  "$([ "$AK_PBUD" -gt 200 ] && [ 600 -gt "$AK_PBUD" ] && printf yes || printf no) $R1158A"
+ak_mk akpout 300 ctx_max=800 "" 10 600
+ak_note akpout; R1158B=$?
+t; assert_eq "T-1158: a pin outside the block charges neither budget nor size: accepted" '0' "$R1158B"
+
+# T-1159: without a block nothing changed -- a marked Threads.md is still
+# measured whole (the old formula), refused when over.
+b1_mk akold $((B1_BUD - 5)) ctx_max=600
+b1_note akold; R1159=$?
+t; assert_eq "T-1159: block-less threads file keeps whole-file counting (T-1142 unchanged)" '3' "$R1159"
 # ---- search query normalization (T-1300..T-1313) ----
 # Query terms get the same word-boundary treatment as the document side:
 # leading ( ' " and trailing . , ; : ! ? ) ' " are dropped, inner punctuation
@@ -13969,7 +14281,7 @@ t; assert_eq "T-1174: 'sk-1 task' and risk-high/task-123 are written (exit 0)" '
 
 # T-1175: the secret pattern has one source, hooks/pre-commit's _pat= line.
 B3H="$TMP/b3home"; mkdir -p "$B3H"
-for _d in lib i18n fold layout persona templates tone flair icon hooks adapters; do cp -r "$ROOT/$_d" "$B3H/$_d"; done
+for _d in lib i18n fold layout persona templates tone flair icon hooks adapters; do cp -R "$ROOT/$_d" "$B3H/$_d"; done
 cp "$ROOT/knotlog" "$B3H/"
 sed 's/AKIA\[0-9A-Z\]{16}|/&b3canary[0-9]+|/' "$ROOT/hooks/pre-commit" > "$B3H/hooks/pre-commit"
 b3_mk b3src
@@ -14163,7 +14475,7 @@ b2_mk() { # name [config line...] -> git-less en vault, plain layout
   mkdir -p "$TMP/$_b2_v/700-Sessions"
 }
 b2_log() { # name count path -> append count activity events on path
-  awk -v n="$2" -v p="$3" 'BEGIN { for (i = 1; i <= n; i++) printf "2026-10-31T10:%02d | PostToolUse | Edit | %s\n", i % 60, p }' \
+  B2_LOG_PATH="$3" awk -v n="$2" 'BEGIN { p = ENVIRON["B2_LOG_PATH"]; for (i = 1; i <= n; i++) printf "2026-10-31T10:%02d | PostToolUse | Edit | %s\n", i % 60, p }' \
     >> "$TMP/$1/.knotlog/activity.log"
 }
 b2_41() { b2_log "$1" 20 a.md; b2_log "$1" 15 b.md; b2_log "$1" 6 c.md; } # 41 events, a > b > c
@@ -14224,6 +14536,67 @@ t; assert_eq "T-1213: stop_hook_active true -> silent, no watermark" '||no' \
   "$(b2_stop b2act '{"stop_hook_active": true}')|$(b2_stop b2act '{"stop_hook_active":true}')|$(b2_yn test -e "$TMP/b2act/.knotlog/reviewed")"
 t; assert_eq "T-1213: ...and the next plain Stop still asks" 'block' \
   "$(b2_stop b2act '{}' | awk -f "$LIB/jsonfield.awk" -f "$DRV/hookdecision.awk" -)"
+
+# T-1214 (privacy): paths under the private folder never reach the context
+# queue, the digest table or the review ask. Public paths keep their behaviour.
+b2_mk b2priv
+b2_pv="$TMP/b2priv"
+b2_log b2priv 1 'pub/n.md'
+b2_log b2priv 1 '🏠 Kişisel İşler/emoji-rel.md'
+b2_log b2priv 1 'Kişisel İşler/plain-rel.md'
+b2_log b2priv 1 'a/🏠 Kişisel İşler/deep/nested.md'
+b2_log b2priv 1 "$b2_pv/🏠 Kişisel İşler/abs-in.md"
+b2_log b2priv 1 "$b2_pv/pub/abs-pub.md"
+b2_log b2priv 1 '/home/other/outside.md'
+b2_log b2priv 1 'Eski Kişisel İşler/lookalike.md'
+b2_log b2priv 1 'pub/Kişisel İşler'
+B2PCTX=$(QUIPU_LANG=en QUIPU_VAULT="$b2_pv" sh "$ROOT/knotlog" context 2>/dev/null)
+t; assert_eq "T-1214: no private folder path in the context (queue and table); the outside path stays out too" '0' \
+  "$(printf '%s\n' "$B2PCTX" | grep -cE 'emoji-rel|plain-rel|nested\.md|abs-in|outside\.md')"
+t; assert_eq "T-1214: public, vault-absolute, look-alike folder and a FILE named like the folder all stay (queue + table = 2 lines each)" '2 2 2 2' \
+  "$(for _b2_k in 'pub/n.md' 'abs-pub.md' 'lookalike.md' 'pub/Kişisel İşler'; do printf '%s\n' "$B2PCTX" | grep -cF -- "$_b2_k"; done | tr '\n' ' ' | sed 's/ $//')"
+# the review ask: 41 private events must not name the folder; the mask text stands in.
+b2_mk b2privr
+b2_pr="$TMP/b2privr"
+b2_log b2privr 20 '🏠 Kişisel İşler/emoji-rel.md'
+b2_log b2privr 15 "$b2_pr/Kişisel İşler/abs-in.md"
+b2_log b2privr 6 '/home/other/outside.md'
+B2PR=$(b2_stop b2privr '{}' QUIPU_LANG=en)
+t; assert_eq "T-1214: the review ask names no private or outside path, and still asks" 'block 0' \
+  "$(printf '%s' "$B2PR" | awk -f "$LIB/jsonfield.awk" -f "$DRV/hookdecision.awk" -) $(b2_reason "$B2PR" | grep -cE 'emoji-rel|abs-in|outside|Kişisel')"
+t; assert_eq "T-1214: the review ask carries the mask text" 'yes' \
+  "$(b2_contains "$(b2_reason "$B2PR")" "$(mi18n en digest_masked)")"
+
+# T-1214b (privacy, negative): a Windows-separator relative path, a "../" climb out
+# of the vault, a "x/../" detour into the private folder and a vault-absolute
+# path that climbs out must not reach the context or the review ask; ordinary
+# relative paths (also with "./" or an inner "..") stay.
+BS=$(printf '\134')
+b2_mk b2esc
+b2_ev="$TMP/b2esc"
+b2_log b2esc 1 "🏠 Kişisel İşler${BS}win-priv.md"
+b2_log b2esc 1 "a${BS}Kişisel İşler${BS}deep${BS}win-deep.md"
+b2_log b2esc 1 '../esc-up.md'
+b2_log b2esc 1 "..${BS}esc-winup.md"
+b2_log b2esc 1 'pub/../../esc-inner.md'
+b2_log b2esc 1 'pub/../Kişisel İşler/detour.md'
+b2_log b2esc 1 "$b2_ev/../esc-abs.md"
+b2_log b2esc 1 'pub/ok-plain.md'
+b2_log b2esc 1 './pub/ok-dot.md'
+b2_log b2esc 1 'pub/x/../ok-inner.md'
+b2_log b2esc 1 "pub${BS}ok-win.md"
+B2ECTX=$(QUIPU_LANG=en QUIPU_VAULT="$b2_ev" sh "$ROOT/knotlog" context 2>/dev/null)
+t; assert_eq "T-1214b: backslash-private, ../ escapes, detour into the private folder and an absolute climb stay out of the context" '0' \
+  "$(printf '%s\n' "$B2ECTX" | grep -cE 'win-priv|win-deep|esc-up|esc-winup|esc-inner|detour|esc-abs')"
+t; assert_eq "T-1214b: ordinary relative paths (plain, ./, inner .., backslash) still appear" '1 1 1 1' \
+  "$(for _b2_k in 'ok-plain.md' 'ok-dot.md' 'ok-inner.md' 'ok-win.md'; do printf '%s\n' "$B2ECTX" | grep -cF -- "$_b2_k" | awk '{ print ($1 > 0) }'; done | tr '\n' ' ' | sed 's/ $//')"
+b2_mk b2escr
+b2_log b2escr 20 "🏠 Kişisel İşler${BS}win-priv.md"
+b2_log b2escr 15 '../esc-up.md'
+b2_log b2escr 6 'pub/../../esc-inner.md'
+B2ER=$(b2_stop b2escr '{}' QUIPU_LANG=en)
+t; assert_eq "T-1214b: the review ask names none of them, and still asks" 'block 0' \
+  "$(printf '%s' "$B2ER" | awk -f "$LIB/jsonfield.awk" -f "$DRV/hookdecision.awk" -) $(b2_reason "$B2ER" | grep -cE 'win-priv|esc-up|esc-inner|Kişisel')"
 
 # T-1214: profile=manual and profile=economical silence the ask.
 b2_mk b2man profile=manual; b2_41 b2man
@@ -15842,6 +16215,498 @@ t; assert_eq "T-1701: that reply is the result of request id 1 (protocolVersion,
 t; assert_eq "T-1702: after stdin closes the server exits 0 with exactly one balanced JSON-RPC line and an empty stderr" '0 1 yes 0' \
   "$mo_rc $(wc -l < "$MO/out" | tr -d ' ') $(mc86_lines_ok "$MO/out") $(wc -c < "$MO/err" | tr -d ' ')"
 # ---- end mcp open stdin ----
+# ---- A5: source-linked proposals, scoped rejection history, race-free approval (T-1800..) ----
+# Depends on: mkvault, t, ok/skip, assert_eq, memfmt, $TMP, $ROOT, $TAB.
+pa5() { # args... -> $PA5RC, output (stdout+stderr) in $PA5OUT
+  PA5OUT=$(cd "$TMP/pa5v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" "$@" </dev/null 2>&1)
+  PA5RC=$?
+}
+pa5_last() { awk -F"$TAB" '$1=="P"{i=$2} END{print i}' "$TMP/pa5v/.knotlog/pending"; }
+pa5_nf() { awk -F"$TAB" -v i="$1" '$1=="P" && $2==i{print NF}' "$TMP/pa5v/.knotlog/pending"; }
+pa5_closed() { awk -F"$TAB" -v i="$1" '($1=="A"||$1=="R")&&$2==i{n++} END{print n+0}' "$TMP/pa5v/.knotlog/pending"; }
+pa5_texts() { cat "$TMP/pa5v/$pa5_sess"/*.md 2>/dev/null | grep -cF -- "$1"; }
+# The reader as it was before A5, byte for byte: what an older knotlog does with the file.
+pa5_old_open() {
+  [ -f "$1" ] || return 0
+  awk -F"$TAB" '
+    $1 == "P" { n++; id[n] = $2; ln[n] = $0 }
+    $1 == "A" || $1 == "R" { done[$2] = 1 }
+    END { for (i = 1; i <= n; i++) if (!(id[i] in done)) print ln[i] }' "$1"
+}
+mkvault pa5v
+printf 'lang=en\nlayout=en\n' > "$TMP/pa5v/.knotlog/config"
+pa5_sess=$(awk -F"$TAB" '$1=="sessions"{print $2;exit}' "$ROOT/layout/en.txt")
+mkdir -p "$TMP/pa5v/Notes"
+printf 'first line\n' > "$TMP/pa5v/Notes/src.md"
+PA5F="$TMP/pa5v/.knotlog/pending"
+pa5_sw=$(mi18n en distill_source)
+
+# The old three-argument form is unchanged: a six-field line, no project, no source.
+pa5 propose --kind lesson "Plain old proposal one"
+pa5_id1=$(pa5_last)
+t; assert_eq "T-1800: propose --kind K text still queues a six-field P line (exit 5)" '5 6' "$PA5RC $(pa5_nf "$pa5_id1")"
+
+if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || command -v openssl >/dev/null 2>&1; then
+  pa5 propose --kind lesson --project alpha --source Notes/src.md "Linter proposal two from a source"
+  pa5_id2=$(pa5_last)
+  pa5_row=$(awk -F"$TAB" -v i="$pa5_id2" '$1=="P" && $2==i{print $7 "|" $8 "|" length($9)}' "$PA5F")
+  t; assert_eq "T-1801: --project and --source add fields 7-9 (project, path, 64-hex SHA-256)" '5 9 alpha|Notes/src.md|64' "$PA5RC $(pa5_nf "$pa5_id2") $pa5_row"
+
+  # Old reader compatibility: the pre-A5 reader sees the same open ids, kinds and text.
+  pa5_old=$(pa5_old_open "$PA5F" | awk -F"$TAB" '{print $2 ":" $4 ":" $6}' | tr '\n' ' ')
+  pa5 pending
+  pa5_new=$(printf '%s\n' "$PA5OUT" | awk -F"$TAB" '{print $1 ":" $3 ":" $5}' | tr '\n' ' ')
+  t; assert_eq "T-1802: the pre-A5 reader reads a file with nine-field lines: same ids, kinds and texts as the new list" "$pa5_new" "$pa5_old"
+  t; assert_eq "T-1802: that old-reader view holds both proposals, the nine-field one by its original six fields" "$pa5_id1:lesson:Plain old proposal one $pa5_id2:lesson:Linter proposal two from a source " "$pa5_old"
+
+  # A file written entirely by an older knotlog is read by the new one: approve works, no source, no suffix.
+  mkvault pa5old
+  printf 'lang=en\nlayout=en\n' > "$TMP/pa5old/.knotlog/config"
+  printf 'P\t1\t2026-01-01 10:00\tlesson\tpolicy_review_first\tOld format lesson\nP\t2\t2026-01-01 10:01\tfix\tpolicy_review_first\tOld format dropped\nR\t2\t2026-01-01 10:02\n' > "$TMP/pa5old/.knotlog/pending"
+  # shellcheck disable=SC2034 # output kept for debugging; the assertion below reads the exit code and the files
+  PA5OLD=$(cd "$TMP/pa5old" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" pending --approve 1 </dev/null 2>&1); PA5OLDRC=$?
+  t; assert_eq "T-1803: an old six-field file is approved by the new code, the line has no source suffix, and an old R line stays closed" '0 1 0 1' \
+    "$PA5OLDRC $(cat "$TMP/pa5old"/*/*.md 2>/dev/null | grep -cF -- '[lesson] Old format lesson') $(cat "$TMP/pa5old"/*/*.md 2>/dev/null | grep -cF -- "($pa5_sw:") $(awk -F"$TAB" '$1=="A"&&$2==1{n++} END{print n+0}' "$TMP/pa5old/.knotlog/pending")"
+
+  # Source unchanged: approved, and the written line names its source.
+  pa5 pending --approve "$pa5_id2"
+  t; assert_eq "T-1804: an unchanged source is approved; the note line carries (source: path); one A line closes it" '0 1 1' \
+    "$PA5RC $(pa5_texts "[lesson] Linter proposal two from a source ($pa5_sw: Notes/src.md)") $(pa5_closed "$pa5_id2")"
+
+  # Source changed after the proposal.
+  pa5 propose --kind lesson --project alpha --source Notes/src.md "Changed source proposal three"
+  pa5_id3=$(pa5_last)
+  printf 'second line\n' >> "$TMP/pa5v/Notes/src.md"
+  pa5 pending --approve "$pa5_id3" --dry-run
+  t; assert_eq "T-1805: --dry-run on a changed source exits 2 with the changed message and writes nothing" '2 yes 0' \
+    "$PA5RC $(printf '%s\n' "$PA5OUT" | grep -qxF -- "$(memfmt en err_pending_src_changed "$pa5_id3" Notes/src.md)" && printf yes || printf no) $(pa5_texts 'Changed source proposal three')"
+  pa5 pending --approve "$pa5_id3"
+  t; assert_eq "T-1806: approving a changed source exits 2, writes no note line and no A line, the proposal stays open" '2 0 0' \
+    "$PA5RC $(pa5_texts 'Changed source proposal three') $(pa5_closed "$pa5_id3")"
+  pa5 pending --approve "$pa5_id3" --accept-changed
+  t; assert_eq "T-1807: --accept-changed approves a changed source once" '0 1 1' \
+    "$PA5RC $(pa5_texts "Changed source proposal three ($pa5_sw: Notes/src.md)") $(pa5_closed "$pa5_id3")"
+
+  # Source gone: refused even with --accept-changed.
+  pa5 propose --kind lesson --project alpha --source Notes/src.md "Always run the linter before committing every code change"
+  pa5_id4=$(pa5_last)
+  mv "$TMP/pa5v/Notes/src.md" "$TMP/pa5v/Notes/src.gone"
+  pa5 pending --approve "$pa5_id4" --accept-changed
+  t; assert_eq "T-1808: a missing source exits 2 with the missing message, even with --accept-changed" '2 yes 0' \
+    "$PA5RC $(printf '%s\n' "$PA5OUT" | grep -qxF -- "$(memfmt en err_pending_src_missing "$pa5_id4" Notes/src.md)" && printf yes || printf no) $(pa5_closed "$pa5_id4")"
+  mv "$TMP/pa5v/Notes/src.gone" "$TMP/pa5v/Notes/src.md"
+
+  # A source the queue file names outside the vault or in the state folder is "missing", never read.
+  printf 'P\t90\t2026-01-01 10:00\tlesson\tpolicy_review_first\tHand edited proposal\t\t../outside.md\t%s\nP\t91\t2026-01-01 10:00\tlesson\tpolicy_review_first\tState folder proposal\t\t.knotlog/config\t%s\n' "0000" "0000" >> "$PA5F"
+  pa5 pending --approve 90
+  pa5_r90=$PA5RC
+  pa5 pending --approve 91
+  t; assert_eq "T-1809: a hand-edited source path (.. or the state folder) is refused as missing, nothing is written" '2 2 0' \
+    "$pa5_r90 $PA5RC $(pa5_texts 'Hand edited proposal')"
+  pa5 pending --reject 90; pa5 pending --reject 91
+
+  pa5 propose --kind lesson --source ../x.md "Bad source path"
+  pa5_a=$PA5RC
+  pa5 propose --kind lesson --source Notes/nope.md "Absent source"
+  pa5_b=$PA5RC
+  pa5 propose --kind lesson --source .knotlog/config "State source"
+  t; assert_eq "T-1810: propose --source rejects .., a missing file and the state folder with exit 2" '2 2 2' "$pa5_a $pa5_b $PA5RC"
+else
+  t; skip "T-1801..T-1810: source-linked proposals" "no sha256sum, shasum or openssl"
+fi
+
+# Rejection history is scoped to the project and only similar wording warns.
+pa5 propose --kind lesson --project alpha "Always run the linter before committing every code change"
+pa5_ra=$(pa5_last)
+pa5 pending --reject "$pa5_ra"
+pa5 propose --kind lesson --project alpha "Always run the linter before committing code changes"
+pa5_w_same=$(printf '%s\n' "$PA5OUT" | grep -cxF -- "$(memfmt en propose_similar_rejected "$pa5_ra" alpha)")
+pa5_s_same=$PA5RC
+pa5 propose --kind lesson --project beta "Always run the linter before committing code changes"
+pa5_w_other=$(printf '%s\n' "$PA5OUT" | grep -c 'similar wording')
+pa5 propose --kind lesson --project alpha "Rotate the staging database credentials monthly"
+pa5_w_diff=$(printf '%s\n' "$PA5OUT" | grep -c 'similar wording')
+pa5 propose --kind lesson "Always run the linter before committing code changes"
+pa5_w_none=$(printf '%s\n' "$PA5OUT" | grep -c 'similar wording')
+t; assert_eq "T-1811: similar wording rejected in the same project warns once and is still queued (exit 5)" '1 5' "$pa5_w_same $pa5_s_same"
+t; assert_eq "T-1812: the same wording in another project, different wording, and the project-less bucket do not warn" '0 0 0' "$pa5_w_other $pa5_w_diff $pa5_w_none"
+# An open or approved similar proposal is not a rejection.
+pa5 propose --kind lesson --project alpha "Always run the linter before committing code changes please"
+t; assert_eq "T-1813: only the rejected id is named; the open similar proposals are not" '1' \
+  "$(printf '%s\n' "$PA5OUT" | grep -cxF -- "$(memfmt en propose_similar_rejected "$pa5_ra" alpha)")"
+pa5 propose --kind lesson --project "bad name" "Text"
+pa5_badp=$PA5RC
+t; assert_eq "T-1814: a project name with a space exits 2 and queues nothing" '2' "$pa5_badp"
+
+pa5 pending --history --project alpha
+pa5_h_alpha=$(printf '%s\n' "$PA5OUT" | awk -F"$TAB" '{print $1}' | tr '\n' ' ')
+pa5 pending --history --project beta
+pa5_h_beta=$PA5OUT
+pa5 pending --history
+pa5_h_all=$(printf '%s\n' "$PA5OUT" | awk -F"$TAB" '{print $1}' | tr '\n' ' ')
+t; assert_eq "T-1815: --history --project lists only that project's rejected proposals (id, time, project, kind, text)" "$pa5_ra " "$pa5_h_alpha"
+t; assert_eq "T-1815: --history of a project with no rejections says so; --history without a project lists the rejected of every project" "$(memfmt en pending_history_none) yes" \
+  "$pa5_h_beta $(printf '%s\n' "$pa5_h_all" | grep -qF "$pa5_ra" && printf yes || printf no)"
+pa5_before=$(cksum < "$PA5F")
+# shellcheck disable=SC2034 # output kept for debugging; the assertion below reads the exit code and the file checksum
+PA5HM=$(cd "$TMP/pa5v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en CLAUDECODE=1 sh "$ROOT/knotlog" pending --history --project alpha </dev/null 2>&1); PA5HMRC=$?
+t; assert_eq "T-1816: --history writes nothing, and runs under the agent marker too (it decides nothing)" '0 yes' \
+  "$PA5HMRC $([ "$pa5_before" = "$(cksum < "$PA5F")" ] && printf yes || printf no)"
+
+# Parallel approvals of one id: one writer, the others see it closed; one note line, one A line.
+pa5 propose --kind lesson "Parallel approval wording unique alpha"
+pa5_p=$(pa5_last)
+rm -f "$TMP"/pa5.par.*
+for pa5_n in 1 2 3 4; do
+  (cd "$TMP/pa5v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" pending --approve "$pa5_p" </dev/null >"$TMP/pa5.par.$pa5_n.out" 2>&1; echo $? > "$TMP/pa5.par.$pa5_n.rc") &
+done
+wait
+pa5_rcs=$(cat "$TMP"/pa5.par.*.rc | sort | tr '\n' ' ')
+t; assert_eq "T-1817: four parallel approvals of one id: one succeeds, three exit 2 (closed)" '0 2 2 2 ' "$pa5_rcs"
+t; assert_eq "T-1818: ... the note holds the line exactly once and the id has exactly one A line" '1 1' "$(pa5_texts 'Parallel approval wording unique alpha') $(pa5_closed "$pa5_p")"
+
+# Approval racing a rejection: exactly one of them wins, and the files agree with the winner.
+pa5_res=
+for pa5_r in 1 2 3 4 5 6; do
+  pa5 propose --kind lesson "Race round $pa5_r wording unique beta$pa5_r"
+  pa5_i=$(pa5_last)
+  rm -f "$TMP"/pa5.race.*
+  (cd "$TMP/pa5v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" pending --approve "$pa5_i" </dev/null >/dev/null 2>&1; echo $? > "$TMP/pa5.race.a") &
+  (cd "$TMP/pa5v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" pending --reject "$pa5_i" </dev/null >/dev/null 2>&1; echo $? > "$TMP/pa5.race.r") &
+  wait
+  pa5_ra_rc=$(cat "$TMP/pa5.race.a"); pa5_rr_rc=$(cat "$TMP/pa5.race.r")
+  pa5_wrote=$(pa5_texts "Race round $pa5_r wording unique beta$pa5_r")
+  pa5_nA=$(awk -F"$TAB" -v i="$pa5_i" '$1=="A"&&$2==i{n++} END{print n+0}' "$PA5F")
+  pa5_nR=$(awk -F"$TAB" -v i="$pa5_i" '$1=="R"&&$2==i{n++} END{print n+0}' "$PA5F")
+  if [ "$((pa5_ra_rc + pa5_rr_rc))" -eq 2 ] && [ "$((pa5_nA + pa5_nR))" -eq 1 ] && [ "$pa5_wrote" -eq "$pa5_nA" ]; then
+    pa5_res="$pa5_res ok"
+  else
+    pa5_res="$pa5_res FAIL(a=$pa5_ra_rc r=$pa5_rr_rc A=$pa5_nA R=$pa5_nR wrote=$pa5_wrote)"
+  fi
+done
+t; assert_eq "T-1819: six approve/reject races: one exit 0 and one exit 2, one closing line, and the note holds the text only if the A line won" ' ok ok ok ok ok ok' "$pa5_res"
+pa5_stale=0
+[ ! -d "$TMP/pa5v/.knotlog/remember.lock" ] || pa5_stale=1
+t; assert_eq "T-1820: no remember lock is left behind after the races" '0' "$pa5_stale"
+# ---- end A5 ----
+# ---- A6: read-only suggestions for repeated mistakes and relationships (T-1900..) ----
+# Depends on: mkvault, t, assert_eq, memfmt, mi18n, $TMP, $ROOT, $TAB. Synthetic data only.
+sg6() { # args... -> $SG6RC, stdout in $SG6OUT, stderr in $TMP/sg6.err
+  SG6OUT=$(cd "$TMP/sg6v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en sh "$ROOT/knotlog" "$@" </dev/null 2>"$TMP/sg6.err")
+  SG6RC=$?
+}
+sg6p() { # pending/propose: the human gate wants a terminal marker, as in A5
+  # shellcheck disable=SC2034 # result variables for callers; not every test reads both
+  SG6POUT=$(cd "$TMP/sg6v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en QUIPU_FORCE_TTY=1 sh "$ROOT/knotlog" "$@" </dev/null 2>&1)
+  # shellcheck disable=SC2034 # see above
+  SG6PRC=$?
+}
+sg6_rows() { printf '%s\n' "$SG6OUT" | sed '$d' | grep -v '^$'; }
+sg6_sum() { printf '%s\n' "$SG6OUT" | tail -n 1; }
+sg6_tree() { (cd "$TMP/sg6v" && find . -type f -exec cksum {} + | LC_ALL=C sort -k3); }
+mkvault sg6v
+printf 'lang=en\nlayout=en\n' > "$TMP/sg6v/.knotlog/config"
+sg6_dir=$(awk -F"$TAB" '$1=="sessions"{print $2;exit}' "$ROOT/layout/en.txt")
+mkdir -p "$TMP/sg6v/$sg6_dir"
+# Session one repeats the same mistake three times (one verbatim twice) and links Alpha and Beta twice.
+printf '# Session\n- 10:00 Forgot to run the linter before committing the change\n- 10:05 Forgot to run the linter before committing the change\n- 10:07 forgot to run linter before committing change again\n- 10:10 Linked [[Alpha]] and [[Beta]] today\n- 10:20 [[Alpha]] again with [[Beta]]\n' > "$TMP/sg6v/$sg6_dir/2026-01-01.md"
+printf '# Session\n- 09:00 Forgot to run the linter before committing the change\n- 09:30 Worked with [[Alpha]] and [[Beta]]\n' > "$TMP/sg6v/$sg6_dir/2026-01-02.md"
+# Session three repeats another mistake, but only inside itself.
+printf '# Session\n- 08:00 Fixed a bug in the parser only here\n- 08:01 Fixed a bug in the parser only here\n' > "$TMP/sg6v/$sg6_dir/2026-01-03.md"
+printf '# Alpha\n' > "$TMP/sg6v/Alpha.md"
+printf '# Beta\n' > "$TMP/sg6v/Beta.md"
+sg6 index
+sg6_src="$sg6_dir/2026-01-01.md:2;$sg6_dir/2026-01-02.md:2"
+sg6_rel="$sg6_dir/2026-01-01.md;$sg6_dir/2026-01-02.md"
+sg6_mist='Forgot to run the linter before committing the change'
+
+sg6 suggest
+t; assert_eq "T-1900: a mistake repeated across two sessions is suggested once, with the source path:line of each distinct session (same-session repeats counted once)" \
+  "mistake${TAB}2${TAB}open${TAB}$sg6_mist${TAB}$sg6_src" "$(sg6_rows | grep "^mistake")"
+t; assert_eq "T-1901: two notes linked together in two sessions but not to each other are suggested as one relationship, sources are the session notes" \
+  "relation${TAB}2${TAB}open${TAB}alpha <-> beta${TAB}$sg6_rel" "$(sg6_rows | grep "^relation")"
+t; assert_eq "T-1902: evidence found in only one session (repeated there) is not suggested; exactly two rows, exit 0, summary line" \
+  "0 2 $(memfmt en suggest_summary 2 0)" "$SG6RC $(sg6_rows | wc -l | tr -d ' ') $(sg6_sum)"
+
+sg6 suggest --min 3
+t; assert_eq "T-1903: --min 3 needs three distinct sessions: no row" "0 $(memfmt en suggest_summary 0 0)" "$(sg6_rows | wc -l | tr -d ' ') $(sg6_sum)"
+sg6 suggest --limit 1
+t; assert_eq "T-1904: --limit 1 shows one row" '1' "$(sg6_rows | wc -l | tr -d ' ')"
+
+# Rejection runs through the existing workflow: propose, then reject.
+sg6p propose --kind lesson "$sg6_mist"
+sg6_id=$(awk -F"$TAB" '$1=="P"{i=$2} END{print i}' "$TMP/sg6v/.knotlog/pending")
+sg6p pending --reject "$sg6_id"
+sg6 suggest
+t; assert_eq "T-1905: after the proposal is rejected the similar suggestion is hidden; the relationship stays; the summary counts the hidden one" \
+  "0 1 $(memfmt en suggest_summary 1 1)" "$SG6RC $(sg6_rows | wc -l | tr -d ' ') $(sg6_sum)"
+sg6 suggest --all
+t; assert_eq "T-1906: --all shows the rejected suggestion marked with the rejected proposal id" \
+  "mistake${TAB}2${TAB}rejected:$sg6_id${TAB}$sg6_mist${TAB}$sg6_src" "$(sg6_rows | grep "^mistake")"
+sg6 suggest --project other
+t; assert_eq "T-1907: rejection history is scoped by project: another project still sees the suggestion" \
+  "mistake${TAB}2${TAB}open${TAB}$sg6_mist${TAB}$sg6_src" "$(sg6_rows | grep "^mistake")"
+
+# No writes: after the propose/reject above, nothing below changes any vault file.
+sg6_mid=$(sg6_tree)
+sg6 suggest; sg6 suggest --all; sg6 suggest --min 2 --limit 5 --project other
+sg6_after=$(sg6_tree)
+t; assert_eq "T-1908: suggest never writes: every file of the vault (notes, index, pending, rules, facts) is byte for byte unchanged" 'same' \
+  "$([ "$sg6_mid" = "$sg6_after" ] && printf same || printf changed)"
+t; assert_eq "T-1909: suggest creates no proposal, rule or fact: the queue holds only the one proposal made above, closed" '1 1' \
+  "$(awk -F"$TAB" '$1=="P"{n++} END{print n+0}' "$TMP/sg6v/.knotlog/pending") $(awk -F"$TAB" '$1=="R"{n++} END{print n+0}' "$TMP/sg6v/.knotlog/pending")"
+
+sg6 suggest --min 1
+sg6_a=$SG6RC
+sg6 suggest --limit 0
+sg6_b=$SG6RC
+sg6 suggest --bogus
+sg6_c=$SG6RC
+sg6 suggest --project 'bad name'
+sg6_d=$SG6RC
+sg6 suggest --min
+t; assert_eq "T-1910: bad --min, --limit, flag, project name and a missing value exit 2" '2 2 2 2 2' "$sg6_a $sg6_b $sg6_c $sg6_d $SG6RC"
+
+# Without the link index the mistakes are still suggested and the skipped part is said on stderr.
+rm -f "$TMP/sg6v/.knotlog/links.tsv"
+sg6 suggest --project other
+t; assert_eq "T-1911: no links.tsv: mistake rows stay, no relation row, the notice goes to stderr, exit 0" "0 1 0 yes" \
+  "$SG6RC $(sg6_rows | grep -c '^mistake') $(sg6_rows | grep -c '^relation') $(grep -qxF -- "$(mi18n en suggest_no_links)" "$TMP/sg6.err" && printf yes || printf no)"
+# ---- end A6 ----
+# ---- A7: shared query context selection for MCP, Claude Code and Codex (T-2000..) ----
+# Depends on: mkvault, t, assert_eq, $TMP, $ROOT, $TAB. Synthetic data only. The vault opts in
+# through .knotlog/config (ctx_query=on); the scope (ctx_query_project=) is the vault's.
+a7() { # args... -> A7OUT, A7RC (stdin closed)
+  A7OUT=$(cd "$TMP/a7v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en sh "$ROOT/knotlog" "$@" </dev/null 2>"$TMP/a7.err")
+  A7RC=$?
+}
+a7h() { # payload args... -> a hook run with the payload on stdin
+  _a7_p=$1; shift
+  A7OUT=$(cd "$TMP/a7v" && printf '%s' "$_a7_p" | env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en KNOTLOG_HOOK=1 sh "$ROOT/knotlog" "$@" 2>"$TMP/a7.err")
+  A7RC=$?
+}
+a7m() { # one JSON-RPC line -> A7OUT (the one response line)
+  A7OUT=$(printf '%s\n' "$1" | (cd "$TMP/a7v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en sh "$ROOT/knotlog" mcp 2>/dev/null))
+}
+a7_cfg() { # config lines... (lang and layout are always set)
+  printf 'lang=en\nlayout=en\n' > "$TMP/a7v/.knotlog/config"
+  [ "$#" -eq 0 ] || printf '%s\n' "$@" >> "$TMP/a7v/.knotlog/config"
+}
+a7_set() { grep -o 'a7-[a-z]*\.md' | sort -u | tr '\n' ' '; }
+a7_norm() { printf '%s' "$1" | tr '0-9' 'N'; }   # the now: line carries the clock
+a7_tree() { (cd "$TMP/a7v" && find . -type f ! -name ctx_query_seen -exec cksum {} + | LC_ALL=C sort -k3); }
+mkvault a7v
+printf '# Package manager\nWe use pnpm workspaces for the package manager decision.\n' > "$TMP/a7v/a7-pnpm.md"
+printf -- '---\nproject: atlas\n---\nAtlas pnpm package manager decision record.\n' > "$TMP/a7v/a7-atlas.md"
+printf -- '---\nproject: beta\n---\nBeta pnpm package manager decision record.\n' > "$TMP/a7v/a7-beta.md"
+printf -- '---\nvalidity: rejected\n---\nRejected pnpm package manager idea.\n' > "$TMP/a7v/a7-rej.md"
+printf '# Gardening\nTomatoes and basil in the garden.\n' > "$TMP/a7v/a7-garden.md"
+for _a7_n in fa fb fc fd fe ff; do printf '# Filler\nUnrelated weather text %s about clouds.\n' "$_a7_n" > "$TMP/a7v/a7-$_a7_n.md"; done
+a7_cfg
+a7 index
+A7Q='manager package pnpm'
+A7P='{"session_id":"sess-one","prompt":"manager package pnpm"}'
+A7SET='a7-atlas.md a7-pnpm.md '
+
+# Not opted in: the hook and the tool answer as they always did, and the prompt is not used.
+a7h "$A7P" context --json UserPromptSubmit
+A7LEG=$(a7_norm "$A7OUT")
+a7_leg_rc=$A7RC
+a7_leg_set=$(printf '%s' "$A7OUT" | a7_set)
+a7m '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"manager package pnpm"}}}'
+t; assert_eq "T-2000: without ctx_query=on neither the hook nor knotlog_context adds a note (the output is non-empty, no note path, hook exit 0)" '0 yes  none' \
+  "$a7_leg_rc $([ -n "$A7LEG" ] && printf yes || printf no) $a7_leg_set $(printf '%s' "$A7OUT" | grep -c 'a7-' | sed 's/^0$/none/')"
+
+# Opted in, scope atlas: the same notes through the hook, the explicit query and the tool.
+a7_cfg ctx_query=on ctx_query_project=atlas ctx_query_dedupe=on
+a7h "$A7P" context --json UserPromptSubmit
+A7HOOK=$A7OUT
+t; assert_eq "T-2001: the hook adds the live notes of the vault's scope (project atlas and unscoped ones; not beta, not rejected, not unrelated), exit 0" "0 $A7SET" \
+  "$A7RC $(printf '%s' "$A7HOOK" | a7_set)"
+a7 context --query "$A7Q" --project atlas
+t; assert_eq "T-2002: context --query with the same scope selects the same notes in the same order" \
+  "$(printf '%s' "$A7HOOK" | grep -o 'a7-[a-z]*\.md' | tr '\n' ' ')" "$(printf '%s' "$A7OUT" | grep -o 'a7-[a-z]*\.md' | tr '\n' ' ')"
+a7m '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"manager package pnpm"}}}'
+t; assert_eq "T-2003: knotlog_context with a query selects the same notes in the same order as the hook; not an error" \
+  "$(printf '%s' "$A7HOOK" | grep -o 'a7-[a-z]*\.md' | tr '\n' ' ') false" \
+  "$(printf '%s' "$A7OUT" | grep -o 'a7-[a-z]*\.md' | tr '\n' ' ') $(printf '%s' "$A7OUT" | grep -o '"isError":[a-z]*' | sed 's/.*://')"
+
+# Duplicate injection: the session gets a note once; another session gets it again.
+a7h "$A7P" context --json UserPromptSubmit
+A7SAME=$(printf '%s' "$A7OUT" | a7_set)
+a7h '{"session_id":"sess-two","prompt":"manager package pnpm"}' context --json UserPromptSubmit
+A7OTHER=$(printf '%s' "$A7OUT" | a7_set)
+t; assert_eq "T-2004: the same session is not given the same notes again; a different session is" " $A7SET" "$A7SAME $A7OTHER"
+A7SEEN="$TMP/a7v/.knotlog/ctx_query_seen"
+t; assert_eq "T-2005: the seen file holds only checksum TAB path TAB content-fingerprint lines, one per note per session, and no word of the query" "4 4 0" \
+  "$(wc -l < "$A7SEEN" | tr -d ' ') $(awk -F"$TAB" 'NF == 3 && $1 ~ /^[0-9]+$/ && $2 ~ /^a7-/ && $3 ~ /^[0-9]+-[0-9]+$/' "$A7SEEN" | wc -l | tr -d ' ') $(grep -ciE 'manager|package|pnpm query' "$A7SEEN")"
+t; assert_eq "T-2006: the query is written nowhere: no file of the vault, no stderr line holds it" "" \
+  "$(grep -rlF -- "$A7Q" "$TMP/a7v" "$TMP/a7.err" 2>/dev/null | tr '\n' ' ')"
+
+# A client cannot widen the scope: not by the prompt, not by the tool arguments.
+a7h '{"session_id":"sess-three","prompt":"manager package pnpm project beta machine all"}' context --json UserPromptSubmit
+t; assert_eq "T-2007: words in the prompt do not change the scope: the beta note is never selected" "no" \
+  "$(printf '%s' "$A7OUT" | grep -q 'a7-beta.md' && printf yes || printf no)"
+a7m '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"manager package pnpm","project":"beta"}}}'
+a7_e1=$(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')
+a7m '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"x","machine":"m"}}}'
+a7_e2=$(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')
+a7m '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"x","as_of":"2020-01-01"}}}'
+t; assert_eq "T-2008: a tool call naming project, machine or as_of is refused with -32602" '"code":-32602 "code":-32602 "code":-32602' \
+  "$a7_e1 $a7_e2 $(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')"
+
+# Malformed MCP arguments and legacy calls.
+a7m '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":5}}}'
+a7_m1=$(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')
+a7m '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":null}}}'
+a7_m2=$(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')
+a7m '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":["a"]}}}'
+t; assert_eq "T-2009: a query that is a number, null or an array is -32602" '"code":-32602 "code":-32602 "code":-32602' \
+  "$a7_m1 $a7_m2 $(printf '%s' "$A7OUT" | grep -o '"code":-[0-9]*')"
+a7m '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"knotlog_context"}}'
+a7_l1=$(printf '%s' "$A7OUT" | grep -c 'a7-')
+a7_l1e=$(printf '%s' "$A7OUT" | grep -o '"isError":[a-z]*')
+a7m '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"knotlog_context","arguments":{}}}'
+a7_l2=$(printf '%s' "$A7OUT" | grep -c 'a7-')
+a7m '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":""}}}'
+t; assert_eq "T-2010: a legacy client (no arguments, empty arguments) and an empty query get the plain context: no note, not an error" '0 "isError":false 0 0' \
+  "$a7_l1 $a7_l1e $a7_l2 $(printf '%s' "$A7OUT" | grep -c 'a7-')"
+a7m '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"zzzqqqunmatched"}}}'
+t; assert_eq "T-2011: a query with no match: the plain context, no note, not an error" '0 false' \
+  "$(printf '%s' "$A7OUT" | grep -c 'a7-') $(printf '%s' "$A7OUT" | grep -o '"isError":[a-z]*' | sed 's/.*://')"
+
+# Discovery: the schema offers the optional query, in the legacy and the modern era; nothing is required.
+a7m '{"jsonrpc":"2.0","id":13,"method":"tools/list"}'
+a7_ctx_schema=$(printf '%s' "$A7OUT" | sed 's/.*knotlog_context//; s/knotlog_note.*//')
+t; assert_eq "T-2012: tools/list: knotlog_context offers an optional string query and requires nothing; the other two tools are still listed" '1 0 yes yes' \
+  "$(printf '%s' "$a7_ctx_schema" | grep -o '"query":{"type":"string"' | wc -l | tr -d ' ') $(printf '%s' "$a7_ctx_schema" | grep -c '"required"') $(printf '%s' "$A7OUT" | grep -q 'knotlog_search' && printf yes || printf no) $(printf '%s' "$A7OUT" | grep -q 'knotlog_note' && printf yes || printf no)"
+a7m '{"jsonrpc":"2.0","id":14,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}'
+t; assert_eq "T-2013: the modern-era tools/list carries the same optional query, with resultType complete" 'yes yes' \
+  "$(printf '%s' "$A7OUT" | grep -q '"resultType":"complete"' && printf yes || printf no) $(printf '%s' "$A7OUT" | sed 's/.*knotlog_context//; s/knotlog_note.*//' | grep -q '"query":{"type":"string"' && printf yes || printf no)"
+a7m '{"jsonrpc":"2.0","id":15,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}'
+t; assert_eq "T-2014: server/discover is unchanged: it still names tools and no query" 'yes no' \
+  "$(printf '%s' "$A7OUT" | grep -q '"tools":{}' && printf yes || printf no) $(printf '%s' "$A7OUT" | grep -q 'query' && printf yes || printf no)"
+
+# The tool is read only.
+a7_before=$(a7_tree)
+a7m '{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"manager package pnpm"}}}'
+t; assert_eq "T-2015: knotlog_context with a query changes no file of the vault (the seen file is the hook's only state)" 'same' \
+  "$([ "$a7_before" = "$(a7_tree)" ] && printf same || printf changed)"
+
+# The CLI flag: malformed arguments exit 2 and print nothing.
+a7_rcs=
+for _a7_a in '--shared-query' '--shared-query x --query y' '--shared-query x --project atlas' '--shared-query x --bridge' '--shared-query x --json Stop'; do
+  # shellcheck disable=SC2086 # the words are fixed test arguments
+  a7 context $_a7_a
+  a7_rcs="$a7_rcs $A7RC$([ -z "$A7OUT" ] && printf e)"
+done
+t; assert_eq "T-2016: --shared-query without a value, with --query, a scope flag, --bridge or Stop exits 2 with no output" ' 2e 2e 2e 2e 2e' "$a7_rcs"
+a7 context --shared-query ''
+a7_empty=$(a7_norm "$A7OUT")
+a7 context
+t; assert_eq "T-2017: an empty --shared-query is the plain context" "$(a7_norm "$A7OUT")" "$a7_empty"
+
+# Hook payloads that select nothing: synthetic turn, empty prompt, no payload, not JSON.
+a7_cnt=
+for _a7_pl in '{"session_id":"s5","prompt":"<task-notification>manager package pnpm"}' '{"session_id":"s5","prompt":""}' '' '{not json manager package pnpm'; do
+  a7h "$_a7_pl" context --json UserPromptSubmit
+  a7_cnt="$a7_cnt $A7RC:$(printf '%s' "$A7OUT" | grep -c 'a7-'):$([ "$(a7_norm "$A7OUT")" = "$A7LEG" ] && printf legacy || printf other)"
+done
+t; assert_eq "T-2018: a synthetic prompt, an empty prompt, no payload and a broken payload add no note and give the legacy output, exit 0" ' 0:0:legacy 0:0:legacy 0:0:legacy 0:0:legacy' "$a7_cnt"
+
+# No match: byte for byte the legacy output.
+a7h '{"session_id":"s6","prompt":"zzzqqqunmatched"}' context --json UserPromptSubmit
+t; assert_eq "T-2019: a prompt that matches nothing gives the legacy output" "$A7LEG" "$(a7_norm "$A7OUT")"
+
+# A selector that cannot run (no index) falls back to the legacy output without an error.
+mv "$TMP/a7v/.knotlog/index.tsv" "$TMP/a7.index.keep"
+a7h '{"session_id":"s7","prompt":"manager package pnpm"}' context --json UserPromptSubmit
+a7_noidx=$A7RC:$(a7_norm "$A7OUT")
+mv "$TMP/a7.index.keep" "$TMP/a7v/.knotlog/index.tsv"
+t; assert_eq "T-2020: no index: exit 0 and the legacy output, no note" "0:$A7LEG" "$a7_noidx"
+
+# A slow selector: the time limit kills it and the legacy output goes out; no scratch file is left.
+mkdir -p "$TMP/a7slow" "$TMP/a7tmp"
+printf '#!/bin/sh\nsleep 4\nexec "%s" "$@"\n' "$(command -v find)" > "$TMP/a7slow/find"
+chmod +x "$TMP/a7slow/find"
+A7OUT=$(cd "$TMP/a7v" && printf '%s' '{"session_id":"s8","prompt":"manager package pnpm"}' | env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en KNOTLOG_HOOK=1 KNOTLOG_CTX_QUERY_TIMEOUT=1 TMPDIR="$TMP/a7tmp" PATH="$TMP/a7slow:$PATH" sh "$ROOT/knotlog" context --json UserPromptSubmit 2>/dev/null)
+A7RC=$?
+t; assert_eq "T-2021: a selector over the time limit: exit 0, the legacy output, no note" "0:$A7LEG" "$A7RC:$(a7_norm "$A7OUT")"
+t; assert_eq "T-2022: the scratch file of the selector is removed, also after a time-out" '0' "$(find "$TMP/a7tmp/." ! -name . -prune | wc -l | tr -d ' ')"
+A7OUT=$(printf '%s\n' '{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"knotlog_context","arguments":{"query":"manager package pnpm"}}}' | (cd "$TMP/a7v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en KNOTLOG_CTX_QUERY_TIMEOUT=1 PATH="$TMP/a7slow:$PATH" sh "$ROOT/knotlog" mcp 2>/dev/null))
+t; assert_eq "T-2023: the MCP tool over the time limit returns the plain context, no note, not an error" '0 false' \
+  "$(printf '%s' "$A7OUT" | grep -c 'a7-') $(printf '%s' "$A7OUT" | grep -o '"isError":[a-z]*' | sed 's/.*://')"
+
+# The adapter files as shipped: their UserPromptSubmit command, run as the agent would run it.
+mkdir -p "$TMP/a7bin"
+printf '#!/bin/sh\nexec sh "%s/knotlog" "$@"\n' "$ROOT" > "$TMP/a7bin/knotlog"
+chmod +x "$TMP/a7bin/knotlog"
+a7_adapter() { # adapter-json session-id -> the set of notes its UserPromptSubmit hook injects
+  _a7_c=$(awk '/"UserPromptSubmit"/ { f = 1 } f && /"command": *"/ { print; exit }' "$1" | sed 's/.*"command": *"//; s/",* *$//')
+  printf '{"session_id":"%s","prompt":"manager package pnpm"}' "$2" > "$TMP/a7.payload"
+  (cd "$TMP/a7v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en PATH="$TMP/a7bin:$PATH" sh -c "$_a7_c" < "$TMP/a7.payload" 2>/dev/null | a7_set)
+}
+t; assert_eq "T-2024: the shipped Claude Code adapter's UserPromptSubmit command injects the same notes" "$A7SET" "$(a7_adapter "$ROOT/adapters/claude-code.json" claude-1)"
+t; assert_eq "T-2025: the shipped Codex adapter's UserPromptSubmit command injects the same notes" "$A7SET" "$(a7_adapter "$ROOT/adapters/codex/hooks.json" codex-1)"
+t; assert_eq "T-2026: both shipped UserPromptSubmit hooks still call plain context" '2' \
+  "$(grep -l '"KNOTLOG_HOOK=1 knotlog context --json UserPromptSubmit"' "$ROOT/adapters/claude-code.json" "$ROOT/adapters/codex/hooks.json" | wc -l | tr -d ' ')"
+# Dedupe follows the content: an edited note is offered again; a compaction lets the session have all again.
+A7CX='{"session_id":"sess-cx","prompt":"manager package pnpm"}'
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx1=$(printf '%s' "$A7OUT" | a7_set)
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx2=$(printf '%s' "$A7OUT" | a7_set)
+cp "$TMP/a7v/a7-pnpm.md" "$TMP/a7.pnpm.keep"
+printf 'One more pnpm package manager line.\n' >> "$TMP/a7v/a7-pnpm.md"
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx3=$(printf '%s' "$A7OUT" | a7_set)
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx4=$(printf '%s' "$A7OUT" | a7_set)
+t; assert_eq "T-2027: a note edited in the same session is offered again once (only that one); an unchanged note is not" "$A7SET||a7-pnpm.md |" \
+  "$a7_cx1|$a7_cx2|$a7_cx3|$a7_cx4"
+a7h '{"session_id":"sess-cx","source":"startup"}' context --json SessionStart
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx5=$(printf '%s' "$A7OUT" | a7_set)
+a7h '{"session_id":"sess-cx","source":"compact"}' context --json SessionStart
+a7h "$A7CX" context --json UserPromptSubmit
+a7_cx6=$(printf '%s' "$A7OUT" | a7_set)
+cp "$TMP/a7.pnpm.keep" "$TMP/a7v/a7-pnpm.md"
+a7h '{"session_id":"sess-two","prompt":"manager package pnpm"}' context --json UserPromptSubmit
+t; assert_eq "T-2028: SessionStart with source compact (not startup) makes this session's notes offered again; another session stays deduped" "| $A7SET| " \
+  "$a7_cx5| $a7_cx6| $(printf '%s' "$A7OUT" | a7_set)"
+
+# An unscoped vault whose matches span projects: two safe names at most, no project chosen, a question asked.
+printf -- '---\nproject: gamma\n---\nGamma pnpm package manager decision record.\n' > "$TMP/a7v/a7-gamma.md"
+a7 index
+a7_cfg ctx_query=on
+a7h '{"session_id":"sess-am","prompt":"manager package pnpm"}' context --json UserPromptSubmit
+a7_am=$A7OUT
+t; assert_eq "T-2029: matches from three projects and no ctx_query_project: the notes are all kept, the question names at most two (atlas, beta in byte order), never gamma" "yes yes no" \
+  "$(printf '%s' "$a7_am" | grep -q 'for example atlas, beta)' && printf yes || printf no) $(printf '%s' "$a7_am" | grep -q 'a7-gamma.md' && printf yes || printf no) $(printf '%s' "$a7_am" | grep -q 'beta, gamma' && printf yes || printf no)"
+a7_cfg ctx_query=on ctx_query_project=atlas
+a7h '{"session_id":"sess-am2","prompt":"manager package pnpm"}' context --json UserPromptSubmit
+a7_am2=$A7OUT
+a7_cfg ctx_query=on
+a7h '{"session_id":"sess-am3","prompt":"zzzqqqunmatched"}' context --json UserPromptSubmit
+t; assert_eq "T-2030: no question with a configured project, and none when nothing matched" "no no" \
+  "$(printf '%s' "$a7_am2" | grep -q 'Which project is meant' && printf yes || printf no) $(printf '%s' "$A7OUT" | grep -q 'Which project is meant' && printf yes || printf no)"
+rm -f "$TMP/a7v/a7-gamma.md"
+a7_cfg ctx_query=on ctx_query_project=atlas ctx_query_dedupe=on
+a7 index
+# Exercise the complete shipped SessionStart chain with the same payload.
+for a7_file in "$ROOT/adapters/claude-code.json" "$ROOT/adapters/codex/hooks.json"; do
+  a7_cfg ctx_query=on ctx_query_project=atlas ctx_query_dedupe=on
+  a7_sid="adapter-$(basename "$(dirname "$a7_file")")"
+  a7h "{\"session_id\":\"$a7_sid\",\"prompt\":\"manager package pnpm\"}" context --json UserPromptSubmit
+  a7h "{\"session_id\":\"$a7_sid\",\"prompt\":\"manager package pnpm\"}" context --json UserPromptSubmit
+  a7_before=$(printf '%s' "$A7OUT" | a7_set)
+  a7_cmd=$(awk '/"SessionStart"/ { f = 1 } f && /"command": *"/ { print; exit }' "$a7_file" | sed 's/.*"command": *"//; s/",* *$//')
+  printf '{"session_id":"%s","source":"compact"}' "$a7_sid" > "$TMP/a7.payload"
+  (cd "$TMP/a7v" && env -u QUIPU_VAULT -u KNOTLOG_VAULT QUIPU_LANG=en PATH="$TMP/a7bin:$PATH" sh -c "$a7_cmd" < "$TMP/a7.payload" >/dev/null 2>&1)
+  a7h "{\"session_id\":\"$a7_sid\",\"prompt\":\"manager package pnpm\"}" context --json UserPromptSubmit
+  t; assert_eq "T-2031: shipped SessionStart chain preserves compact payload ($a7_file)" "|$A7SET" "$a7_before|$(printf '%s' "$A7OUT" | a7_set)"
+done
+# ---- end A7 ----
 printf '# pass %d, fail %d, skip %d\n' "$PASS" "$FAIL" "$SKIP"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0

@@ -23,9 +23,9 @@
   <img src="https://img.shields.io/badge/dependencies-zero-brightgreen" alt="Zero dependencies">
   <img src="https://img.shields.io/badge/network-offline-lightgrey" alt="Works offline">
   <!-- badge counts are re-measured at the release commit: tests = `sh tests/run.sh` -> "# pass N"; scripts = `git ls-files | grep -cE '^(knotlog|lib/.*\.awk|fold/.*\.sed)$'`; LongMemEval-S = `tests/bench/longmemeval.sh` -->
-  <img src="https://img.shields.io/badge/tests-2276%20passing-brightgreen" alt="2276 tests passing">
+  <img src="https://img.shields.io/badge/tests-2455%20passing-brightgreen" alt="2455 tests passing">
   <img src="https://img.shields.io/badge/agents-9-blue" alt="9 supported agents">
-  <img src="https://img.shields.io/badge/scripts-31-lightgrey" alt="31 shipped scripts">
+  <img src="https://img.shields.io/badge/scripts-36-lightgrey" alt="36 shipped scripts">
   <img src="https://img.shields.io/badge/LongMemEval--S-recall__any%405%2060.4%25-blue" alt="LongMemEval-S recall_any@5 60.4%">
   <a href="https://glama.ai/mcp/servers/MSelmanSonmez/Knotlog"><img src="https://glama.ai/mcp/servers/MSelmanSonmez/Knotlog/badges/score.svg" alt="MSelmanSonmez/Knotlog MCP server"></a>
 </p>
@@ -109,6 +109,28 @@ flowchart LR
 
 Hooks record which files the agent touched, `remember` turns that ledger into a dated session note, and the model writes down *why* in a reflection block inside it. At the next session start, `context` injects the recent sessions, open threads, your rules and your facts — within a fixed byte budget — so the agent picks up where you left off. Knotlog keeps the mechanical record; the meaning comes from the model that is already running.
 
+## Memory review and scoped context
+
+Knotlog can bring relevant notes into a task, surface decisions that need
+attention, and queue lessons for your approval. These commands work on the
+vault's Markdown files.
+
+```bash
+knotlog context --query "release checklist" --project "MyProject"
+knotlog review --project "MyProject"
+knotlog suggest --project "MyProject"
+knotlog pending
+```
+
+Query-based context is opt-in. Without a query, the default context behavior
+stays the same. To enable it for supported hooks and MCP, see the
+[configuration guide](docs/REFERENCE.md#shared-query-selection-mcp-claude-code-codex).
+
+Suggestions and review results are read-only. Use `knotlog propose` to queue a
+lesson and `knotlog pending --approve N` in your terminal to approve it.
+See the [reference](docs/REFERENCE.md) for source checks, privacy boundaries,
+and the limits of these checks.
+
 ## Supported agents
 
 | Agent | How Knotlog connects | Status |
@@ -179,7 +201,7 @@ note.md
 $ knotlog context --json SessionStart
 {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"…"}}
 $ knotlog doctor; echo $?
-summary: 157 ok, 3 warn, 0 fail
+summary: 158 ok, 3 warn, 0 fail
 0
 ```
 

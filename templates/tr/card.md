@@ -9,7 +9,8 @@ tags: []
 
 # 
 
-<!-- durum: draft | ready | running | review | done | stuck -->
+<!-- status: draft | ready | running | review | done | stuck -->
+<!-- draft: taslak, iş henüz hazır değil; ready olana kadar işçi almaz -->
 
 **Tür:** {type}
 **Proje:** {project}

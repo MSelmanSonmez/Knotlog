@@ -187,6 +187,17 @@ $ knotlog index
 **`knotlog remember`** — セッション終了を待たず、今すぐセッションノートを書きます。`--git` を付けると、その後ボールトをコミットします。
 付けなければ、Knotlog が自分でコミットすることはありません。
 
+### メモリのレビューとクエリ付きコンテキスト
+
+`knotlog decisions` と `knotlog review` は任意の判断イベント
+(フロントマターに `knotlog_event: 1` があるノート) を読み、ある日付に有効な
+判断や確認が必要な問題を出力します。どちらも読み取り専用です。
+`knotlog context --query "text"` は `ctx_max` の範囲で一致する現在のノートを
+最大 5 件追加し、`knotlog suggest` はセッションをまたいで繰り返す間違いや
+リンクすべきノートを一覧します。詳しくは
+[REFERENCE.md](REFERENCE.md#decisions)、[Context query](REFERENCE.md#context-query)、
+[Suggestions](REFERENCE.md#suggestions-knotlog-suggest) を参照してください。
+
 ## 5. 自分のメモリを検索する
 
 `search` はクエリをフォールディングし、BM25 でインデックスをスコアリングして、上位の行を TAB 区切りの列

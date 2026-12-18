@@ -23,10 +23,30 @@ jobs:
                      echo "$HOME/.local/bin" >> "$GITHUB_PATH"
                      "$HOME/.local/bin/shellcheck" --version ;;
             macOS)   HOMEBREW_NO_REQUIRE_TAP_TRUST=1 brew install shellcheck ;;
-            Windows) choco install shellcheck -y ;;
+            Windows) : ;; # installed from the pinned upstream archive below
           esac
+      - name: Install ShellCheck (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'shellcheck.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'shellcheck'
+          Invoke-WebRequest 'https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.zip' -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $destination
+          $destination | Out-File -FilePath $env:GITHUB_PATH -Append
+          & (Join-Path $destination 'shellcheck.exe') --version
+      - name: Windows regression smoke
+        if: runner.os == 'Windows'
+        run: sh tests/ci/windows-smoke.sh
       - name: Run tests
-        run: sh tests/run.sh
+        run: |
+          sh -n knotlog
+          sh tests/run.sh
+      - name: Synthetic regression probes
+        run: |
+          temp_root=$(cd "$RUNNER_TEMP" && pwd -P)
+          sh tests/bench/fable-regressions.sh "$temp_root/fable-$RANDOM-$$"
+          sh tests/bench/luna-open-risks.sh "$temp_root/luna-$RANDOM-$$"
       - name: MCP tests under mawk
         if: runner.os == 'Linux'
         # The runner's awk is gawk, which hides the mawk bug the T-1700 block measures
@@ -54,6 +74,11 @@ jobs:
           grep -q '^TAB=' "$RUNNER_TEMP/part.header" || { echo "marker missing: TAB="; exit 1; }
           cat "$RUNNER_TEMP/part.header" >> "$out"
           grep '^mkvault() ' tests/run.sh >> "$out" || { echo "marker missing: mkvault()"; exit 1; }
+          for helper in mi18n mtr memfmt men; do
+            sed -n "/^$helper() /,/^}/p" tests/run.sh > "$RUNNER_TEMP/part.$helper"
+            [ -s "$RUNNER_TEMP/part.$helper" ] || { echo "marker missing: $helper"; exit 1; }
+            cat "$RUNNER_TEMP/part.$helper" >> "$out"
+          done
           part ag84 '^ag84_balanced() ' '^}$'
           echo '}' >> "$out"
           part core '^# ---- knotlog mcp: stdio server core (T-860' '^# Rename completeness'

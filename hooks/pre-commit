@@ -35,9 +35,16 @@ fi
 # kapsamamalı (token="${TOKEN}" gürültü olmasın).
 _pat='(^|[^A-Za-z0-9])(AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|xox[bposar]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY|Bearer[[:space:]]+[A-Za-z0-9._~+/-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.|(api_?key|secret|token|password)['\''"]?[[:space:]]*[:=][[:space:]]*['\''"A-Za-z0-9_!@#%&*+/.~-]{8,})'
 
-# Hızlı geçiş: hiçbir eklenen satır tutmuyorsa iş yok. '+++' diff
-# başlıkları hariç tutulur — bir yol adına denk gelen desen sır değildir.
-if ! git diff --cached -U0 2>/dev/null | grep -Ev '^[+][+][+]' | grep -Eiq "$_pat"; then
+# Only scan additions inside hunks. A line beginning with +++ in a hunk
+# is content, while a +++ file header is outside the hunk.
+_added_lines() {
+    awk '
+        /^diff --git / { hunk = 0; next }
+        /^@@ / { hunk = 1; next }
+        hunk && substr($0, 1, 1) == "+" { print substr($0, 2) }
+    '
+}
+if ! git diff --cached --no-ext-diff --no-textconv --no-color -U0 2>/dev/null | _added_lines | grep -Eiq "$_pat"; then
     exit 0
 fi
 
@@ -63,10 +70,9 @@ printf '%s\n' "$_msg_head" >&2
 git diff --cached --name-only --diff-filter=ACMR 2>/dev/null |
 while IFS= read -r _f; do
     [ -n "$_f" ] || continue
-    git diff --cached -U0 -- "$_f" 2>/dev/null |
-    grep -Ev '^[+][+][+]' |
+    git --literal-pathspecs diff --cached --no-ext-diff --no-textconv --no-color -U0 -- "$_f" 2>/dev/null |
+    _added_lines |
     grep -Ei "$_pat" |
-    sed 's/^[+]*//' |
     while IFS= read -r _ln; do
         printf '%s: %s\n' "$_f" "$_ln" >&2
     done

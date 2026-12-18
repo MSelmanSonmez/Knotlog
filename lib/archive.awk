@@ -62,6 +62,22 @@ function heading_text(s, lvl,    t) {
   return trim(substr(t, lvl + 1))
 }
 
+# Ignore headings and pin markers inside Markdown fenced code blocks.
+function fence_skip(s,    i,c,n,j,t) {
+  i=1; while (i<=4 && substr(s,i,1)==" ") i++
+  c=substr(s,i,1); n=0
+  if (i<=4 && (c==sprintf("%c",96) || c=="~")) { while (substr(s,i+n,1)==c) n++ }
+  if (FENCE_LEN) {
+    if (c==FENCE_CHAR && n>=FENCE_LEN) {
+      t=substr(s,i+n); gsub("[ " sprintf("%c",9) sprintf("%c",13) "]", "", t)
+      if (t=="") { FENCE_CHAR=""; FENCE_LEN=0 }
+    }
+    return 1
+  }
+  if (n>=3) { FENCE_CHAR=c; FENCE_LEN=n; return 1 }
+  return 0
+}
+
 BEGIN {
   SP = sprintf("%c", 32)
   TAB = sprintf("%c", 9)
@@ -73,6 +89,8 @@ BEGIN {
 }
 
 {
+  inpin[NR] = pin
+  if (fence_skip($0)) next
   if (index($0, "<!-- knotlog:pin:start -->") == 1 || index($0, "<!-- quipu:pin:start -->") == 1) { pin = 1 }
   inpin[NR] = pin
   if (index($0, "<!-- knotlog:pin:end -->") == 1 || index($0, "<!-- quipu:pin:end -->") == 1) { pin = 0 }

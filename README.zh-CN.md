@@ -27,9 +27,9 @@
   <img src="https://img.shields.io/badge/dependencies-zero-brightgreen" alt="Zero dependencies">
   <img src="https://img.shields.io/badge/network-offline-lightgrey" alt="Works offline">
   <!-- badge counts are re-measured at the release commit: tests = `sh tests/run.sh` -> "# pass N"; scripts = `git ls-files | grep -cE '^(knotlog|lib/.*\.awk|fold/.*\.sed)$'`; LongMemEval-S = `tests/bench/longmemeval.sh` -->
-  <img src="https://img.shields.io/badge/tests-2276%20passing-brightgreen" alt="2276 项测试通过">
+  <img src="https://img.shields.io/badge/tests-2455%20passing-brightgreen" alt="2455 项测试通过">
   <img src="https://img.shields.io/badge/agents-9-blue" alt="支持 9 种代理">
-  <img src="https://img.shields.io/badge/scripts-31-lightgrey" alt="31 个发布脚本">
+  <img src="https://img.shields.io/badge/scripts-36-lightgrey" alt="36 个发布脚本">
   <img src="https://img.shields.io/badge/LongMemEval--S-recall__any%405%2060.4%25-blue" alt="LongMemEval-S recall_any@5 60.4%">
 </p>
 
@@ -181,7 +181,7 @@ note.md
 $ knotlog context --json SessionStart
 {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"…"}}
 $ knotlog doctor; echo $?
-summary: 157 ok, 3 warn, 0 fail
+summary: 158 ok, 3 warn, 0 fail
 0
 ```
 

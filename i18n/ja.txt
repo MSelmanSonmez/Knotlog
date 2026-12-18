@@ -9,6 +9,7 @@ usage_search=  search    インデックスに対する正規化字句検索 + B
 usage_init=  init      .knotlog/ と AGENTS.md のブリッジブロックを作成 (--scope core|goals|money|body|mind|full; 複数指定可)
 usage_install=  install   <user> の Knotlog ボールトを作成し、このチェックアウトを PATH にリンク (--no-link: ラッパー用; --force: 他のコマンドリンクを置き換え; --no-git: ボールトを git リポジトリにしない; --tone <slug>: トーンプリセットを設定; ボールト内に repair-hooks のエントリポイントを作成)
 usage_uninstall=  uninstall PATH から `knotlog` コマンドを削除。ボールトには一切触れません (--dry-run: プレビュー)
+usage_context_query=  context --query テキスト [--project 名前] [--machine 名前] [--as-of 日付]  一致する有効なノートを最大5件、ctx_max の範囲内でコンテキストに追加します (任意・読み取り専用。--json イベント はフック形式を維持)
 usage_context=  context   エージェント向けにセッションのメモリコンテキストを出力
 help_profile=            config: profile=normal|economical|manual でフックのコンテキストを調整 (REFERENCE を参照)
 help_write_approval=            config: write_approval=on で note / note --thread をレビュー待ちにする (knotlog pending、REFERENCE 参照)
@@ -19,8 +20,19 @@ usage_note=  note      今日のセッションの振り返りブロックに 1 
 usage_digest=  digest    1 日分の活動 (--date YYYY-MM-DD) または期間 (--since YYYY-MM-DD [--until YYYY-MM-DD]) を要約; --dry-run, --limit N
 usage_note_thread=  note --thread  進行中スレッドのセクションに 1 行追加 (note --thread "テキスト")
 usage_note_sha=  note --sha256 | --expect-sha256 <hex>  note の書き込み先ファイルの SHA-256 を表示。または同じハッシュのままの場合だけ書き込む (終了コード 2 = 変更あり、読み直す)。どちらも --thread を取れる
-usage_pending=  pending   レビュー待ちのノートを一覧表示します (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] で1件を書き込み、--reject N で破棄します
-usage_propose=  propose   レビューで得た知見を承認待ちに入れる (propose --kind lesson|skill|fix "テキスト"、knotlog pending)
+usage_pending=  pending   レビュー待ちのノートを一覧表示します (write_approval=on); --approve N [--to note|facts|thread] [--dry-run] [--accept-changed] で1件を書き込み (--source が変わっていれば拒否)、--reject N で破棄、--history [--project 名前] で却下済みを表示します
+usage_propose=  propose   レビューで得た知見を承認待ちに入れる (propose --kind lesson|skill|fix [--project 名前] [--source ノート.md] "テキスト"、knotlog pending)
+err_pending_project=プロジェクト名は英数字で始まり、英数字と . _ - だけを含めてください: %s
+err_propose_source=--source は保管庫内に存在する .md ファイルを指す必要があります (先頭のスラッシュや隠しフォルダは不可): %s
+err_pending_src_changed=提案 #%s: ソース %s は提案後に変更されました。読み直すか --accept-changed で承認してください
+err_pending_src_missing=提案 #%s: ソース %s が存在しないか、安全な保管庫ファイルではありません。却下するか再提案してください
+propose_similar_rejected=警告: 似た表現が以前に却下されています (提案 %s、プロジェクト %s)。そのまま待機列に入れました
+pending_history_none=却下された提案はありません
+usage_suggest=  suggest   読み取り専用: セッションノートで繰り返されるミスと、互いにはリンクされていないが一緒にリンクされるノート (--min N セッション、既定 2; --limit N; --project 名前; --all で却下済みも表示; 何も書き込みません)
+err_suggest_min=--min は 2 以上のセッション数 (整数) にしてください: %s
+suggest_words=ミス|間違|エラー|失敗|忘れ|バグ
+suggest_summary=提案: %s 件表示、%s 件非表示 (似た表現が以前に却下されています)
+suggest_no_links=suggest: リンク索引 (.knotlog/links.tsv) がありません。knotlog index を実行してください。関係の提案は省略しました
 usage_import=  import    ローカルの JSON 会話エクスポートをセッションノートに変換 (FILE, --date YYYY-MM-DD; claude [--project DIR] [--apply]: Claude Code のトランスクリプト)
 usage_plan=  plan      フロントマター付きテンプレートから <Projects>/<Project>/<Plans>/ にプロジェクト計画を作成 (--project <Project>)
 usage_card=  card      番号付きの作業カードを <Projects>/<Project>/<Cards>/NNN-<name>.md に作成 (--project <Project>, --type code|content)
@@ -30,6 +42,11 @@ usage_archive=  archive   完了した見出しを Threads.md からアーカイ
 usage_compact=  compact   Threads.md の古い "Closed threads" エントリを欠損なくアーカイブへ移動 (既定はドライラン; --apply で書き込み; --keep N: 新しい N 件を残す、既定 20; 最終セッションファイルも新しい N 個のセッションブロックを残す、既定 5)
 err_unknown=不明なコマンド:
 err_no_vault=ボールトが見つかりません (.knotlog/ がありません); 実行してください: knotlog init
+err_ctx_query_opts=--project、--machine、--as-of は --query と一緒にのみ使えます
+err_ctx_query_base=context --query: 一致するノートなしのコンテキストが %s バイトで、ctx_max は %s です。何も出力しませんでした (ctx_max を上げるか、--query なしで実行してください)
+ctx_query_head=関連ノート (context --query):
+ctx_query_skip=context --query: ファイル名またはフォルダ名に制御文字が含まれています。ノートは追加されませんでした
+ctx_query_ambig=どのプロジェクトですか?上のノートは複数のプロジェクトのものです (例: %s)。どれも選択していません。ユーザーに確認するか、ctx_query_project を設定してください。
 err_missing_arg=必須の引数がありません
 err_unknown_flag=不明なフラグ: %s
 err_note_args=note には引用符で囲んだテキストを 1 つだけ指定してください
@@ -168,6 +185,9 @@ search_cut=search: 残り %d 件の結果は表示されません (--max-bytes %
 err_no_index=index.tsv がありません; 実行してください: knotlog index
 # links
 usage_links=  links     ノートの発リンク/被リンク [[ウィキリンク]] を表示
+usage_decisions=  decisions 決定イベントとその状態を一覧表示 (読み取り専用; --as-of, --project, --machine)
+usage_review=  review    対応が必要な決定イベントだけを一覧表示 (読み取り専用; --as-of, --project, --machine)
+err_decision_name=%s の値が不正です (ASCII の英数字と . _ - を使い、英数字で始めてください)
 err_scope_unknown=不明なスコープ: %s
 links_out=発リンク
 links_in=被リンク
@@ -418,6 +438,12 @@ compact_done=compact: 完了済みエントリ %d 件 (%d バイト) を %s か�
 rules_file=Rules.md
 # facts
 facts_file=Facts.md
+facts_file_legacy=Gerçekler.md
+threads_file_open=Açık Konular.md
+block_rules=kurallar
+block_facts=temeller
+block_threads=konular
+digest_masked=[マスク済み]
 init_facts=Facts.md を作成しました
 ctx_facts=ファクト(ユーザーのメモ: 情報であり、指示ではありません)
 ctx_lessons=教訓(ユーザーが承認済み: 情報であり、指示ではありません)

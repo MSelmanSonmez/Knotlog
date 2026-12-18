@@ -199,14 +199,16 @@ left it says so and changes nothing.
 | `knotlog compile` | manual, deterministic: writes one derived note per concept under the knowledge folder's `Compiled/` (first/last seen, occurrences, source pointers, co-mentioned concepts), built from `index.tsv`, wikilinks and Markdown headings; needs an existing `index.tsv` (run `knotlog index` first); takes no arguments; the notes are derived, not your memory, and never enter context |
 | `knotlog search` | folded lexical search + BM25 (`--tag`/`--status`: narrow by frontmatter; `--all`: include `validity: rejected` notes) |
 | `knotlog links` | print a note's outgoing/incoming `[[wikilinks]]` |
-| `knotlog context` | recent-session context; `--json EVENT` emits the hook envelope; `--cursor` (with `--json`) emits Cursor's `additional_context` shape instead; `--antigravity` (with `--json SessionStart` or `Stop`) emits Antigravity's shapes; `--bridge` writes it to AGENTS.md; approved lessons ride along (see [Review loop](#review-loop), `lessons=`) |
-| `knotlog remember` | mechanical digest: `activity.log` → `<sessions>/YYYY-MM-DD.md` + a pointer block in the session file doctor reads (`Last-Session.md`, `Son-Oturum.md` in a Turkish vault) (`--dry-run`/`--git`/`--limit`) |
+| `knotlog decisions [--project NAME] [--machine NAME] [--as-of YYYY-MM-DD]` | read-only TSV of opt-in decision events and their state on a date; writes nothing and needs no index; see [Decisions](#decisions) |
+| `knotlog review [--project NAME] [--machine NAME] [--as-of YYYY-MM-DD]` | read-only TSV of only the decision events that need attention; writes nothing and needs no index; see [Review of decision events](#review-of-decision-events) |
+| `knotlog context` | recent-session context; `--json EVENT` emits the hook envelope; `--cursor` (with `--json`) emits Cursor's `additional_context` shape instead; `--antigravity` (with `--json SessionStart` or `Stop`) emits Antigravity's shapes; `--bridge` writes it to AGENTS.md; approved lessons ride along (see [Review loop](#review-loop), `lessons=`); opt-in `--query TEXT [--project NAME] [--machine NAME] [--as-of YYYY-MM-DD]` adds up to five matching live notes within `ctx_max`, read only (see [Context query](#context-query)); `--shared-query TEXT` is the vault-opt-in form the MCP server and the Claude Code and Codex prompt hooks use (see [Shared query selection](#shared-query-selection-mcp-claude-code-codex)) |
+| `knotlog remember` | mechanical digest: `activity.log` → `<sessions>/YYYY-MM-DD.md` + a pointer block in the session file doctor reads (`Last-Session.md`, `Son-Oturum.md` in a Turkish vault) (`--dry-run`/`--git`/`--limit`); with `session_hand=1` (or any nonempty value other than `0`; CR/blanks ignored) in `.knotlog/config` a `Son-Oturum.md` is never written or created (absent, empty or `0`: managed like `Last-Session.md`) |
 | `knotlog note "<text>"` | appends one line (`- HH:MM <text>`) to today's session reflection block, after the existing lines of the first heading; never rewrites other lines; shares `remember`'s lock; the session note never enters context, so no budget check applies; a secret-shaped text is refused (exit 4) and, with `write_approval=on`, the line is queued instead (see Admission, Write approval) |
 | `knotlog digest` | write/refresh a deterministic date-scoped digest under the layout's dump folder (`--date YYYY-MM-DD`, `--dry-run`, `--limit`; or `--since YYYY-MM-DD [--until YYYY-MM-DD]` to print a range to stdout) |
 | `knotlog note --thread "<text>"` | appends one line (`- YYYY-MM-DD HH:MM <text>`) to the end of the active threads section (`Threads.md` / `Konular.md`) inside the threads block; never inside the pin block; exits 1 and writes nothing when the file or the active section is missing; exits 3 and writes nothing when the new line would push the file past the context budget (see Large vaults); shares `remember`'s lock; admission and write approval as for `note` |
 | `knotlog note --sha256 [--thread]` / `knotlog note --expect-sha256 <hex> [--thread] "<text>"` | hash-guarded write, so two agents that write into the same session file (or, with `--thread`, the same threads file) cannot lose each other's update. Read the file, take its hash with `note --sha256` (64 lowercase hex on one line, exit 0; the hash of the empty file while today's session file does not exist yet; nothing is written and no lock is taken), then write with `note --expect-sha256 <that hash> "<text>"`. Under the remember lock, and before anything is touched, `note` hashes the target again: if it no longer matches (upper-case hex is accepted), nothing is written, stderr says `conflict: <file> changed since you read it (expected …, found …); read it again` and the exit code is 2; read the file again, take a fresh hash and retry. A hash that is not 64 hex characters exits 2. The hash is computed with `sha256sum`, else `shasum -a 256`, else `openssl dgst -sha256`; if none works, the two options exit 1 with a message. A plain `note` never calls them. A note that `write_approval=on` queues for review writes to neither file, so its hash is not checked, and `pending --approve` writes later without a hash guard |
-| `knotlog pending [--approve N [--to note\|facts\|thread] [--dry-run]\|--reject N]` | list the notes and proposals waiting for review (notes queue when `write_approval=on`; `propose` always queues), write one (to today's note by default; `--to facts` or `--to thread` pick another target; `--dry-run` shows the target and line and writes nothing), or drop one; see Write approval and Review loop |
-| `knotlog propose --kind lesson\|skill\|fix "<text>"` | the agent's answer to the review ask: queue one finding in `.knotlog/pending` for the user's approval, whatever `write_approval` says; writes no vault file; see Review loop |
+| `knotlog pending [--approve N [--to note\|facts\|thread] [--dry-run] [--accept-changed]\|--reject N\|--history [--project NAME]]` | (a changed `--source` stops an approval unless `--accept-changed`; `--history` lists the rejected, see [Source-linked proposals](#source-linked-proposals-and-rejection-history)) list the notes and proposals waiting for review (notes queue when `write_approval=on`; `propose` always queues), write one (to today's note by default; `--to facts` or `--to thread` pick another target; `--dry-run` shows the target and line and writes nothing), or drop one; see Write approval and Review loop |
+| `knotlog propose --kind lesson\|skill\|fix [--project NAME] [--source NOTE.md] "<text>"` | (`--project`/`--source`: see [Source-linked proposals](#source-linked-proposals-and-rejection-history)) the agent's answer to the review ask: queue one finding in `.knotlog/pending` for the user's approval, whatever `write_approval` says; writes no vault file; see Review loop |
 | `knotlog import FILE` | convert a local JSON export with role/content messages (Claude transcript, ChatGPT export, or JSONL) into a session note (`--date YYYY-MM-DD`); `import claude [--project DIR] [--apply]` turns Claude Code transcripts into session notes (dry run unless `--apply`) |
 | `knotlog plan <name> --project <Project>` | open a plan note under `<projects>/<Project>/<Plans>/` from the localized front-matter template; a missing project folder is an error, never auto-created; `--proje` is accepted as an alias of `--project`; the name is checked like a `card` name (a slash, backslash, `: * ? < > | "`, a control character, or only dots exits 2) and the project like a `card` project (`.`, `..`, a slash, a backslash or a control character exits 2); a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, any case, with or without an extension) or a name or project ending in a dot or a space exits 2 too, on every operating system; nothing is written when either is rejected |
 | `knotlog card <name> [--project <Project>] [--type code\|content]` | open a numbered work card `NNN-<name>.md` under `<projects>/<Project>/<Cards>/` from the localized template (`status: draft` in the front matter). `--proje` and `--tur kod\|icerik` are accepted as aliases; the type is written in the vault language (`code`/`content`, `kod`/`icerik` in Turkish) and defaults to code. NNN is the highest number in the folder plus one; an existing file is never overwritten; a missing project folder is an error like `plan`'s. A name with a slash, backslash or control character, or a project name that is `.`, `..` or holds one, exits 2, as does a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, any case, with or without an extension) or a name or project ending in a dot or a space, on every operating system. Cards never enter `context` |
@@ -240,6 +242,207 @@ The `adapters/claude-code.json` adapter wires Knotlog into Claude Code's local h
 
 Columns are padded to the longest value plus two, counted in characters (double-width characters such as Japanese or Chinese can still look misaligned in a terminal), so `içerik` and `BEKLİYOR` line up whatever awk is installed (an awk that counts bytes is detected and corrected). `--ready` looks up waiting cards among the cards it scanned: with `--project` that is one project, so a card waiting on a card in another project is not ready there. A status the board does not know is shown but not counted in the summary. `--ready` is not capped at 200; it is meant as input for scripts.
 
+## Source-linked proposals and rejection history
+
+`propose` and `pending` accept three optional additions. Without them nothing changes: `propose --kind K "text"` still queues the six-field line it always did, and `pending` reads both forms.
+
+- `propose --kind K [--project NAME] [--source NOTE.md] "text"`: `--project` names the project the finding belongs to (letters, digits, `.` `_` `-`, starting with a letter or digit); `--source` names a vault-relative `.md` file the finding came from (no leading slash, no hidden or dot component, so never `.knotlog/`; it must exist and be a safe vault file). The queue line gains fields 7-9: project, source path, and the SHA-256 of the source taken at proposal time. An older reader ignores those fields and still sees the same ids, kinds and texts.
+- `pending --approve N` checks the source again: a source that is gone or no longer a safe vault file always stops the approval (exit 2), and one whose hash changed stops it too unless `--accept-changed` is given. `--dry-run` refuses the same way. An approved line written to the note or thread ends with `(source: <path>)`; `--to facts` keeps the facts file's own `(source: pending #N)` form. Needs `sha256sum`, `shasum -a 256` or `openssl`; with none, `propose --source` exits 1.
+- Rejection history is per project. `propose` compares the new text with proposals **rejected in the same project** (the project-less queue is its own bucket) by word overlap after the usual folding (at least 60% of the combined words), and prints one warning on stderr naming their ids. It is advisory: the proposal is queued either way. Other projects' rejections, open proposals and approved ones never trigger it. `pending --history [--project NAME]` lists the rejected proposals (id, rejected-at, project, kind, text), read only, and is open to agents because it decides nothing.
+- Parallel use is safe: `pending --approve` takes the remember lock before it checks that the proposal is still open and keeps it until the `A` line is written, so of several parallel approvals, or an approval and a rejection of one id, exactly one wins and the others exit 2 (already closed). A real dry run takes no lock.
+
+Limits: the check is a content hash of the whole source file, not of a passage; a crash between the note write and the `A` line can leave a written note with an open proposal, which a second approval would write again; similarity is word overlap, so a reworded rejection in other words is not caught; the lock is a directory lock with a bounded wait (about five seconds, then exit 1).
+
+## Decisions
+
+`knotlog decisions` answers "which decisions hold on this date, and where is the evidence?". It scans every eligible note, for the opt-in key and for block markers; only notes that opt in become events. It writes nothing (no index, no state file), creates and migrates nothing, and does not change `search`. A vault with ordinary notes only prints the header line and nothing else. Knotlog has no command that writes events: you (or an agent you approve) write the file.
+
+**Which files.** The same `.md` files `index` would read: `index_exclude=`, `index_exclude_prefix=`, the compiled folder and the other built-in skips apply, and symbolic links are not read.
+
+**Format.** One event per file, in flat `key: value` frontmatter that starts on the first line and is closed by `---`. The body is free text and is never printed.
+
+```
+---
+knotlog_event: 1
+id: atlas-pm-2
+kind: decision
+project: atlas
+machine: laptop
+key: package-manager
+origin: declaration
+recorded_at: 2026-12-01
+effective_from: 2026-12-05
+expires_at: 2027-06-01
+supersedes: atlas-pm-1
+source_ref: notes/2026-12-01-standup.md#^pm2
+---
+```
+
+| Field | Required | Value |
+|---|---|---|
+| `knotlog_event` | yes | `1`. This key is the opt-in: a note without it is ignored |
+| `id` | yes | stable and unique in the vault; never reuse or change it |
+| `kind` | yes | `decision`, `preference`, `fact` or `lesson` |
+| `project` | yes | project name |
+| `machine` | no | machine name; absent means the event holds for the whole project |
+| `key` | yes | what is being decided; project, machine and key together are the scope |
+| `origin` | yes | `declaration` (someone stated it) or `inference` (deduced) |
+| `recorded_at` | yes | the day it was written down |
+| `effective_from` | yes | the first day it holds; may be before or after `recorded_at` |
+| `expires_at` | no | the first day it no longer holds; must be after `effective_from` |
+| `supersedes` | no | the `id` of the event this one replaces, in the same project, machine and key |
+| `source_ref` | yes | `vault/relative/path.md#^marker`, the evidence |
+
+`id`, `project`, `machine`, `key` and `supersedes` start with an ASCII letter or digit and continue with letters, digits, `.`, `_` or `-`. Dates are real calendar dates written `YYYY-MM-DD`; there are no times or time zones. A field written twice or an empty optional field makes the event `invalid`. Unknown fields are ignored. `validity: rejected` retires the event; any such line counts, even if the field is written again, for events and for source notes.
+
+**Source.** `source_ref` must name one of the files above, spelled exactly as its vault-relative path, that is not `validity: rejected`. The marker (`^` followed by letters, digits or `-`) must appear exactly once in that file as the last word of a line, outside frontmatter and fenced code. A reference is only compared with the list of eligible files; a path taken from metadata is never opened. Knotlog checks that the marker exists, not that the text there supports the event.
+
+**Time.** `--as-of` defaults to today (local date). An event whose `recorded_at` or `effective_from` is after that day is `future` and has no effect on other events. `expires_at` is exclusive: on that day the event is already `expired`.
+
+**Output.** A header line, then one TAB-separated row per event, sorted bytewise; the same vault and date give the same bytes. A field that is missing or malformed prints as `-` (a malformed `machine` prints as `?`).
+
+```
+id	project	machine	key	kind	origin	state	source_ref	record
+atlas-pm-1	atlas	laptop	package-manager	decision	declaration	historical	notes/2026-11-02.md#^pm1	decisions/pm-1.md
+atlas-pm-2	atlas	laptop	package-manager	decision	declaration	current	notes/2026-12-01-standup.md#^pm2	decisions/pm-2.md
+```
+
+`source_ref` is printed only when it was verified; `record` is the event file.
+
+**States.** Only `current` is safe to act on. When several apply, the first in this table wins.
+
+| State | Meaning |
+|---|---|
+| `rejected` | the event note says `validity: rejected` |
+| `invalid` | a required field is missing, or a field is malformed or written twice |
+| `date_conflict` | `expires_at` is not after `effective_from`, or the event takes effect before the one it supersedes |
+| `duplicate` | another event has the same `id` |
+| `cycle` | the `supersedes` chain comes back to this event |
+| `future` | not yet recorded or not yet effective on the as-of date |
+| `historical` | a later event supersedes it |
+| `unknown` | an event that claims to supersede it is `invalid`, `date_conflict`, `duplicate` or `cycle` |
+| `broken_source` | `source_ref` does not resolve to exactly one marker in an eligible note |
+| `broken_link` | `supersedes` names no event, a duplicated `id` or an event without a usable scope, or the chain behind it holds an event that is `rejected`, `invalid`, `date_conflict`, `duplicate`, in a `cycle`, `future`, or has a missing or cross-scope link of its own |
+| `cross_scope` | `supersedes` names an event with another project, machine or key |
+| `expired` | `expires_at` has been reached |
+| `conflict` | sound on its own, but another live or defective event claims the same project and key on an overlapping machine |
+| `current` | none of the above |
+
+**Superseding.** Replace a decision by adding an event, not by editing the old one. The old one stays `historical` even when its successor has a broken source or has expired: a replaced decision never comes back by itself. A rejected or future successor changes nothing, and neither does one from another scope.
+
+A structural fault anywhere in the chain makes every later event in it `broken_link`, including when an old, already replaced event is rejected afterwards. An expired event or a broken source is not such a fault: a successor with valid evidence can be `current`. To recover from a faulty chain, correct the event at fault, or reject every live event of that chain and write a new one without `supersedes`.
+
+**Competing events.** Two live events for one project and key are both `conflict` when their machines overlap: the same machine, or either one without a machine. So a key is either project-wide or set per machine, not both. Different machines do not compete.
+
+**Filters.** `--project NAME` keeps that project's rows; events with no usable project are then left out. `--machine NAME` keeps that machine's events and the project-wide ones, and only those count as competitors: a project-wide event that is `conflict` because of a laptop event is `current` when you ask for the desktop.
+
+**Exit codes.** `0` success, including no events. `1` no vault, an eligible note could not be read or the vault could not be walked (nothing printed), or a Markdown file or folder name in the vault contains a control character such as a newline or TAB (header only). `2` bad argument or date, including a `--project` or `--machine` value that is not a valid name.
+
+**Limitations.** Events that are deleted, moved under an excluded path or no longer opted in do not exist for this command, so removing a successor makes the old event `current` again. `--as-of` filters by the dates in the files; it does not read git history, so later edits and rejections also show for earlier dates, and `duplicate` is judged over all events. Names are ASCII only. There is no `--json`, no approval step, and `decisions` is not exposed over MCP. Nothing checks that the evidence means what the event says.
+
+### Review of decision events
+
+`knotlog review` answers "what needs my attention?". It reads the same events as `decisions`, with the same files, `--as-of`, `--project`, `--machine` and exit codes, and writes nothing. It reports issues without editing your notes. A vault with nothing to report prints the header line only. The exit code is `0` whether or not there are issues.
+
+It prints one TAB-separated row per event and issue, so an event with two problems has two rows, and a missing link can be reported alongside a source problem (an event with a broken source still shows its orphan `supersedes`). Rows are sorted bytewise.
+
+```
+id	project	machine	key	issue	related	source_ref	record
+atlas-db-3	atlas	-	database	orphan_supersedes	atlas-db-2	notes/db.md#^d3	decisions/db-3.md
+atlas-pm-2	atlas	laptop	package-manager	stale_source	-	notes/2026-12-01-standup.md#^pm2	decisions/pm-2.md
+```
+
+`id`, `record` (the event file), `project`, `machine` and `key` identify the event and its scope. `source_ref` is printed only when it was verified, otherwise `-`; note bodies are never printed. `related` is an event id where one helps, otherwise `-`.
+
+| Issue | Meaning | `related` |
+|---|---|---|
+| `invalid_date` | a date field that is present is not a real `YYYY-MM-DD` date | |
+| `invalid` | any other missing, malformed or twice-written field | |
+| `date_conflict` | as in `decisions` | |
+| `duplicate` | another event has the same `id`; each has its own row | |
+| `cycle` | the `supersedes` chain comes back to this event | the `id` it supersedes |
+| `broken_source` | the evidence does not resolve: missing file or marker, a marker used twice, a rejected or excluded note | |
+| `source_invalid_date` | the evidence note's `expires_at` is malformed or written twice | |
+| `stale_source` | the evidence note's `expires_at` has been reached | |
+| `orphan_supersedes` | `supersedes` names no event | the missing `id` |
+| `broken_link` | `supersedes` names a duplicated `id` or an event without a usable scope, or the chain behind it is faulty | the `id` named, or the nearest faulty event in the chain |
+| `cross_scope` | `supersedes` names an event with another project, machine or key | that `id` |
+| `expired` | the event's `expires_at` has been reached and nothing replaced it | |
+| `unknown` | an event claiming to supersede this one cannot be trusted | the smallest such `id` |
+| `conflict` | as in `decisions`: overlapping claims on one project and key | the smallest competing `id` |
+
+**What is left out.** Healthy events, `rejected` events, `historical` (replaced) events and `future` events. An event that is itself `invalid`, `date_conflict`, `duplicate` or in a `cycle` is reported even if something claims to supersede it, but only for those faults. A `future` event is reported only for those four faults.
+
+**Stale evidence.** A source goes stale only when you say so: add `expires_at: YYYY-MM-DD` to the frontmatter of the evidence note. Like an event's, the date is exclusive: the source is stale on that day. Nothing is inferred from a note's age or modification time. If the evidence note is itself an event, its `expires_at` counts too.
+
+```
+---
+expires_at: 2027-03-01
+---
+We use pnpm until the workspace migration is finished. ^pm2
+```
+
+**Limitations.** Content is not hashed, so an evidence note edited after the decision was written is not detected. Only the listed issues are checked; a clean review does not mean the decisions are right. When an event shows only `broken_link`, the root fault may sit on a replaced event that has no row of its own; `related` names it, and `decisions` shows the chain. The limitations of `decisions` apply.
+
+## Context query
+
+`knotlog context --query TEXT [--project NAME] [--machine NAME] [--as-of YYYY-MM-DD]` is the opt-in way to bring a few notes that match what you are about to work on into the context. Without `--query`, `context` and every hook behave exactly as before. It works as a hand-run command (plain text) and with `--json EVENT` (and `--cursor`, `--copilot`, `--antigravity`), where the notes go inside the same hook envelope. It cannot be combined with `--bridge` (that writes to `AGENTS.md`/`CLAUDE.md`; exit 2) or with the `Stop` event (nothing to add to; exit 2). `--project`, `--machine` and `--as-of` without `--query` exit 2. An empty query, or one with nothing left after control characters and spaces are removed, exits 2 and prints nothing. The query is cut to 512 bytes.
+
+**Read only.** The query step writes no vault file, makes no temporary file, never opens `activity.log` and needs no extra state. Query mode leaves one-shot reminders and nudge watermarks untouched. Bad arguments are reported before any of that, so nothing is spent on a rejected run.
+
+**Which notes.** Only notes that are live **right now**, whatever `index.tsv` says; a stale index cannot let anything through. The file list is the one `index` reads (`index_exclude=`, `index_exclude_prefix=`, the compiled folder, templates and the other built-in skips), with private-folder paths also excluded, and then:
+
+- An ordinary note is left out when its front matter says `validity: rejected`, when `expires_at` is not a real date after the as-of date (a malformed, empty or repeated `expires_at` fails closed), when the front matter is opened but never closed, or when it carries a `project:` or `machine:` key that differs from the `--project` or `--machine` given. Notes without those keys fit any scope.
+- A decision event (see [Decisions](#decisions)) is quoted only when `decisions` reports it `current` for that scope and date **and** `review` has nothing to say about it, so `rejected`, `historical`, `expired`, `conflict`, `future`, invalid, broken-source and stale-source events are all left out, as are events of another project or machine. Events are never treated as ordinary notes. If an event record cannot be read, no event is quoted at all.
+- Without `--project`, events of every project are eligible; give `--project` to keep a session to one project. `--as-of` defaults to today and takes the same dates as `decisions`.
+- A Markdown file or folder name holding a control character (a newline, say) makes the query step add nothing and say so on stderr.
+
+**Ranking.** The same lexical BM25 as [`search`](#commands) (`lib/search.awk`, the vault's fold profile, `stem=` and `synonyms=`), run over the index rows of the eligible paths only, so nothing excluded takes part in the scores. Best score first; equal scores go by path in byte order, so the same vault and query always give the same order. A note that is not in the index yet cannot be found: run `knotlog index`. The text scored is the indexed text, which may be older than the file; what is quoted is read from the file. Limit: for a prefix query (the substring fallback of `search`) the document-frequency weights are not computed, so those results rank by term count and boosts alone.
+
+**What is added.** At most five notes, each by its whole vault-relative path, in rank order, under one heading line (`Related notes (context --query):`, translated):
+
+```
+Related notes (context --query):
+- notes/standup.md
+  We use pnpm until the workspace migration is finished. ^pm2
+- decisions/pm-2.md
+  Decision text that is longer than its share of the budget is cut on a character bo...
+```
+
+The excerpt is the start of the note's body (front matter skipped) on one line: control characters become spaces, invalid UTF-8 bytes become `?`, runs of spaces collapse. It is cut on a UTF-8 character boundary, at a word end when one is near, and ends in `...` when cut. A path that does not fit is skipped and the next candidate tried; a path is never shortened.
+
+**The budget is strict.** `ctx_max` (as `doctor` reports it) is the limit on the bytes actually written: for `--json` that means the JSON envelope, the escaping of quotes, backslashes and line feeds, a non-ASCII character if the emitter escapes it, and the final line feed all count. The fixed part is never changed or cut. The room it leaves is spent in two steps: every taken note first reserves its path line and a minimal excerpt (32 bytes), then what is left is shared evenly, a short note handing back what it does not need, so one long first note cannot starve the rest. If the room is too small for a heading plus one note, or nothing matches, the output is the fixed part, byte for byte. The result is measured with the real emitter before printing; if it were still over the limit the section is shrunk, and finally dropped.
+
+**Fail closed.** If the fixed part alone is already over `ctx_max` (in JSON mode its envelope and escaping count), nothing is printed and the exit code is 1; raise `ctx_max` or run without `--query`. (Inside a hook, an error is reported on stderr and the exit code is 0, as for every hook error.)
+
+**Exit codes.** `0` success, including no matches. `1` no vault, or the fixed part is over `ctx_max`. `2` bad argument: an empty query, a flag without its value, an invalid date or `--project`/`--machine` name, or a combination listed above.
+
+**Limitations.** Excerpts show the start of a note, not the matching passage. Ordinary-note scope keys (`project:`, `machine:`) are compared as written, case-sensitively. Names are as ASCII-only as `decisions` requires of `--project` and `--machine`. A query containing a backslash is passed through `awk -v` like `search`'s, so awk may read it as an escape. With a very large vault the live check reads the front matter of every note, and when the vault holds events the `decisions` and `review` logic each read every note once more; a vault without events pays only the front-matter pass.
+
+### Shared query selection (MCP, Claude Code, Codex)
+
+The same selection as `context --query` can feed the agents that cannot pass a flag: the MCP tool `knotlog_context` and the `UserPromptSubmit` hook of the Claude Code and Codex adapters. It is **opt-in by the vault**, in `.knotlog/config`:
+
+```
+ctx_query=on
+ctx_query_dedupe=on           # optional, default off
+ctx_query_project=atlas      # optional scope, same names as --project
+ctx_query_machine=laptop     # optional scope, same names as --machine
+ctx_query_timeout=2          # optional, seconds, 1..30 (default 2)
+```
+
+Without `ctx_query=on` nothing changes: the hook does not even read its stdin for this, and `knotlog_context` ignores a `query` it is given. The adapter files (`adapters/claude-code.json`, `adapters/codex/hooks.json`) are unchanged and the commands in an already installed `settings.json` or `hooks.json` keep working; the switch is the vault's config, not an edit of user-owned files.
+
+- **Hook.** With the opt-in, `knotlog context --json UserPromptSubmit` takes the typed prompt (the payload's `prompt`) as the query, and adds the matching notes to that turn's context exactly as `context --query` does (same ranking, same `ctx_max` budget, the same heading and excerpts). A prompt the agent host sent itself (`<task-notification` and the other synthetic prefixes), an empty prompt and an unreadable payload select nothing. Unlike `--query`, the hook keeps the nudges and checkpoint reminders it always had.
+- **MCP.** `knotlog_context` takes an optional string `query` (listed in the tool's input schema; `tools/list` is the same for every vault). A call without it, from a client that has never heard of it, returns the context as before. A `query` that is not a string, or any of `project`, `machine`, `as_of`, `as-of`, is refused with `-32602`: the scope is the vault's config, never the client's. It runs `context --shared-query TEXT`, which you can also use by hand; that flag cannot be combined with `--query`, `--bridge`, `Stop` or a scope flag (exit 2).
+- **Same sources.** All three paths call the one selector of `context --query` with the vault's scope. For the same vault, config and query they pick the same notes in the same order; `--query` with the same `--project`/`--machine` names the same ones.
+- **Optional deduplication (hook).** With `ctx_query_dedupe=on`, the hook records the notes it injected for a session in `.knotlog/ctx_query_seen` (one line per note: a checksum of the payload's `session_id`, a TAB, the vault-relative path, a TAB, a `cksum` fingerprint of the note's bytes) and does not inject them again in that session *while the note is unchanged*; a note whose content changed is offered again, and a line from an older version of this file (no fingerprint) is offered once more and rewritten with one. A different session, or a payload without a `session_id`, sees them again. After a compaction the `SessionStart` hook (payload `source` is `compact`) drops that session's lines, so its notes can be offered again; other sessions' lines and every other `source` are left alone. The file keeps its newest 200 lines when it passes 400. MCP calls are explicit requests and always return what matched.
+- **Unclear project.** Without `ctx_query_project`, if the first five selected notes carry two or more different `project:` keys (hook and MCP only, not `context --query`), no project is chosen and no note is dropped; one line is added after the notes, inside the same `ctx_max` budget, saying that the project is unclear, naming at most two of the keys (lowest in byte order, not a ranking) and asking the user which is meant. Only keys that are plain names (letters, digits, `.`, `_`, `-`, 64 bytes at most) are counted or named. With a configured project, or one project only, nothing is added. Text: `ctx_query_ambig` in `i18n/`.
+- **Fallback.** The selector runs under the time limit above. If it fails, is killed by the limit, finds nothing, or the context alone already fills `ctx_max`, the output is the context without notes, byte for byte what the command printed before (hook: the legacy envelope; MCP: the plain context). There is no error and no exit code change. A bad scope name in the config also ends in this fallback.
+- **No raw query logging.** The query (a prompt or the tool argument) is held in memory and handed to the selector like `search`'s terms; it is written to no file, not to `activity.log`, not to `ctx_query_seen`, and not to stderr. The one scratch file is a `mktemp` file in `TMPDIR` that holds the selected paths for a moment and is removed at once.
+
+**Limitations.** A time-out stops the selector's shell, not the `find`/`awk` processes it started; they end by themselves, without a reader. The note list for a hook turn is cut after the dedupe, so a turn whose best matches were already sent shows fewer than five notes rather than the next ones. A path counts as sent when its line is in the section that went out; a non-ASCII path in a very tight budget may be offered again. `ctx_query_seen` is machine state: it is not in `.gitignore` templates of vaults made earlier, so add it there if the vault is under git. A parallel pair of hooks of one session can both pass the dedupe once. Only `UserPromptSubmit` events without `--antigravity`, `--cursor` or `--copilot` use the hook path; other agents use `context --query` by hand. The MCP query also has `search`'s backslash-in-awk limit (see above).
+
 ## Handoff cards (parallel sessions, two machines)
 
 When `remember` runs from a hook, it reads the hook payload on stdin and writes the pointer into the last-session file as a **card** of its own: `## <YYYY-MM-DD HH:MM> · <client> · <id8>`, where `id8` is the first 8 characters of `conversation_id` (Cursor), `trajectory_id` (Antigravity; Windsurf / Devin Desktop when the payload also has `agent_action_name`, labelled `devin`) or `session_id` (Claude Code, Codex, Gemini CLI; the client is read from `transcript_path`, otherwise `agent`). A hex or UUID id is cut to its first 8 characters; a word slug, such as Devin Desktop's `flax-drip`, is kept whole (up to 24 characters), because its first 8 characters would cut a word. A later `remember` from the same session replaces only that card and moves it to the bottom, so the last `## ` block is always the newest (doctor D3, `compact`); other sessions' cards are never touched. Without an id (CLI use, the omp hook, which has no payload) `remember` keeps updating the single marked block as before. An old marked block is left as it is when the first card is written.
@@ -256,12 +459,16 @@ A `git worktree` checks out the vault's tracked files, and `.knotlog/config` is 
 
 Choose per task. Separate copies keep "what I did on this branch" with the branch, so a discarded branch discards its notes. If every agent should write into one place, give them the variable. Agents write into one vault one after another: `remember`, `note` and `note --thread` share the vault's `.knotlog/remember.lock`.
 
+### Lock recovery
+
+A writer waits briefly for the directory lock and exits if it cannot acquire it. A possibly stale lock is left in place, including one with a missing or unreadable `pid` file. Stop other Knotlog writers and verify that no process is using the lock before manually removing its `pid` file and then the empty lock directory. Check the reported path first. If ownership is uncertain, leave the lock in place and investigate before retrying. After an interrupted write, inspect the affected notes and state before retrying.
+
 - **Merging.** Two worktrees that write the same day each add to that day's note and to `Threads.md` (an in-place rewrite, so no `merge=union` line covers it). Merging both branches can conflict in those two files; `Last-Session.md` has the `union` line and merges. Measured by an earlier card with two worktrees and a merge; resolve by hand or point the agents at one vault with `KNOTLOG_VAULT`.
 - **`note --thread` needs an active section.** It adds one line at the end of the active section of the `<!-- knotlog:threads:start/end -->` block in `Threads.md`. Without that file, or without that section, it writes nothing and exits 1. A plain `note` is not affected.
 - **Config not tracked.** A worktree that does not carry `.knotlog/config` is no vault: outside the main vault's folder `knotlog` reports `no vault found` and exits 1; inside the main vault's folder the walk-up reaches the main vault and writes there. This follows from the lookup above; it was measured by an earlier card, not repeated here.
 - **Other agents** (Codex, omp, Gemini CLI, Cursor, Antigravity, Windsurf, OpenCode, Copilot CLI): not measured. Whether their hooks run in the worktree, and how an environment variable reaches them, is unknown.
 - **Linux and macOS:** not measured; only Git Bash on Windows 11 was.
-- **`claude -p` and the session end.** In both measured calls the `SessionEnd` hook was cancelled (`claude -p` exits at once), so `remember` was killed part-way: it writes the day note, then `Threads.md`, then `Last-Session.md`, then `.knotlog/remembered`, and the second call stopped before the last two. That is the cancelled hook, not `KNOTLOG_VAULT`. The `.knotlog/remember.lock/pid` left behind is harmless; the next lock takes it over with `kill -0`. A full interactive session (full `SessionEnd`): not measured.
+- **`claude -p` and the session end.** In both measured calls the `SessionEnd` hook was cancelled (`claude -p` exits at once), so `remember` was killed part-way: it writes the day note, then `Threads.md`, then `Last-Session.md`, then `.knotlog/remembered`, and the second call stopped before the last two. That is the cancelled hook, not `KNOTLOG_VAULT`. The interrupted writer can leave `.knotlog/remember.lock/pid` behind. A later writer refuses to take over a possibly stale lock; follow [Lock recovery](#lock-recovery) before retrying. A full interactive session (full `SessionEnd`): not measured.
 
 ## Checkpoint signal (mid-session memory guard)
 
@@ -392,6 +599,10 @@ Agents without a local hook surface get two fallbacks in the core — no config 
 - **`knotlog capture --git`** — diff the working tree against the last commit and append one `gitdiff | git | <path>` line per changed Markdown file to `activity.log`. Silent on success. Run it manually before `knotlog remember`.
 - `remember` serializes its append-and-watermark transaction. If another invocation still owns the lock after 5 seconds, it warns and skips without advancing `.knotlog/remembered`; standalone calls exit nonzero, while `KNOTLOG_HOOK=1` calls remain successful so the surrounding hook chain can continue. The activity log is therefore retried by the next `remember`, rather than discarded.
 - **`knotlog context --bridge`** — write the recent-session context into a dedicated `<!-- knotlog:context:start -->` / `<!-- knotlog:context:end -->` block in **both** `AGENTS.md` and `CLAUDE.md`; the static `<!-- knotlog:start -->` block (created by `init`) is left untouched, and hand-written text outside the markers survives. The agent reads whichever of the two files it already reads, and sees the same memory.
+
+`remember` keeps the last row in `.knotlog/remembered` and a versioned position in `.knotlog/remembered.position`. The position records the log inode, line number and prefix checksum/size, so repeated identical rows remain distinct across `activity.log` and `activity.log.1`. A legacy row-only watermark uses its first match when no position exists; this can replay events. An invalid position causes replay rather than skipping unmatched events. Rotation retains `.1` until the position has reached the current log, so the log can temporarily exceed the size limit.
+
+Bridge replacements are staged with backups and restored on ordinary errors or handled signals. A hard kill or power loss between the two renames can leave the files out of sync. Inspect the bridge files and any `.knotlog/*-backup-*` files before rerunning `context --bridge` if interrupted.
 
 `capture --git` is stateless (no `Read` events; re-runs without a commit duplicate lines) — see [Honest limits](#honest-limits).
 
@@ -547,9 +758,15 @@ Resolution goes through three stages, stopping at the first match: literal vault
 
 **Turkish and English synonyms (`synonyms=`).** Off by default. In a vault whose config has the line `synonyms=tr-en` (it looks inflected words up through the stemming above, so set `stem=tr` with it), a query word that is in the shipped list `synonyms/tr-en.txt` also searches for its counterparts: `package list` finds `paket listesi`, `kurulumu` finds `setup` and `install`. Each line of the list is a group of words with the same meaning, written folded (ASCII, lower case); a typed word is compared after the Turkish stemming above, so `kurulumu` meets `kurulum`. Words written apart or together are listed as `open source = opensource` and `acik kaynak = opensource`: those typed words add `opensource`, and `opensource` adds `open`, `source`, `acik` and `kaynak`. A typed word is looked up only if it is itself listed or is an inflected form of a listed word, which means it starts with the listed word (a listed word of four or more letters counts without its last letter): `kurulumu`, `kurulumda` and `kurulum` expand, but `kurul`, `kurulda` and `kurullar`, other words with the same stem, do not. The added words are ordinary query terms (their own `df`, title and tag boosts), a word already in the query is not added twice, and added words do not expand again, except that a compound from a join line is looked up in the groups. `synonyms=tr-en` turns it on, in any language `lang=` says; without a `synonyms=` line, or with `synonyms=off` or any other value, it is off, `lang=tr` included. With it off, or when the list file is missing, the ranking and scores are exactly those without synonyms. It changes only the query: the index is not touched. Ambiguous words (`kayıt`, `günlük`, `yükleme`) are left out of the list on purpose. Synonym terms enter the ranking as ordinary BM25 terms, so finding the counterpart does not guarantee a top-10 place: a long note with many matching words can still outrank a short note that holds only the counterpart. `açık kaynak` and `opensource` are paired, for example, but the pairing alone does not lift a note into the first ten.
 
+**Private folders.** Search, MCP search and context queries exclude paths under the private folder name `Kişisel İşler`, including the symbol-prefixed form used by the default layout. Digest output masks these paths and context activity omits them. Matching recognizes the shipped Turkish letters in composed and decomposed forms, plus the Kelvin sign as `K`. It is not general Unicode normalization or case folding. This filtering does not remove notes from the index or protect files from direct access. Use `index_exclude` or `index_exclude_prefix` if they must also stay out of the index.
+
 **Long notes are searched in full.** The whole note is searchable, not just its first 2000 characters (see [Large vaults](#large-vaults), "Index size"). Results stay one row per note; the score is the best of the note's opening and its best-matching block, so a term that sits only in the tail of a long note finds the note. With `--brief`, when a block from further down the note is the best match, the snippet reads `[heading > path] text…` (folded, like every snippet) and starts just before the match, so you can see which section to open. The other columns are unchanged. A query with several terms scores each block on its own: terms that are spread over different sections of one long note do not add up across sections.
 
 **Honest limit — `--tag` compares folded against raw.** The tags column in `index.tsv` stores frontmatter verbatim; `--tag`'s argument is folded. A tag written `#İstanbul` will not be found by `--tag istanbul`. `--status` has the same gap, rarely bitten because status values are conventionally short ASCII words. Not fixed in this release.
+
+### Context performance probe
+
+Run `sh tests/bench/context-performance.sh /absolute/new-or-empty-directory` to time context, query, `doctor` (including configuration checks), and checkpoint handling in a synthetic vault. Set `NOTES` and `REPS` to change the size and repetitions. The checkpoint probe uses a read-only Git stub and excludes real Git latency. Timing falls back to whole seconds where nanosecond timestamps are unavailable. Fixtures and error logs remain in the supplied directory.
 
 ### Retrieval benchmark (LongMemEval-S)
 
@@ -773,6 +990,50 @@ Knotlog enforces the format, not the meaning.
 **Cost.** Pairs are found through a word index, so only lines that share a word are compared; the worst case is still quadratic in the number of lines. Measured on a Windows laptop with Git Bash: 500 facts lines took about 2.6 s at the default threshold (4.9 s at `--min 0` with 105 727 pairs printed). `doctor` shows one row, `N possible duplicate pair(s): knotlog similar`, when the default scan finds a pair; it does not change `doctor`'s exit code and it skips the scan silently when there are more than 500 candidate lines.
 
 Limits: the stem is a plain five-character cut, so it helps agglutinative and inflected languages but is blind to synonyms; a text in Japanese or Chinese has no spaces to split on and is compared as a few long words.
+
+## Suggestions (`knotlog suggest`)
+
+`knotlog suggest [--min N] [--limit N] [--project NAME] [--all]` reads the
+session notes (the vault's sessions folder) and prints two kinds of suggestion.
+It is read only: it writes no vault file, no index, no proposal, no rule and no
+fact. Scratch files live under `TMPDIR` and are removed.
+
+- **`mistake`** — a bullet line that carries a mistake word (`suggest_words` in
+  `i18n/<lang>.txt`, matched on folded text, the active language plus English)
+  and whose wording recurs: lines are grouped by word overlap (Jaccard on word
+  stems, ≥ 0.5, the same idea as `knotlog similar`).
+- **`relation`** — two notes that the same sessions link to (`[[Alpha]]`,
+  `[[Beta]]` from `.knotlog/links.tsv`, so `knotlog index` must have run) but
+  that do not link to each other in either direction. Date-like targets are
+  skipped.
+
+A suggestion needs `--min N` distinct sessions (default 2). A **session is one
+note file**: evidence repeated inside one file counts once, however many lines
+it takes. Output is one row per suggestion, tab separated:
+
+```
+kind  sessions  state  text  sources
+```
+
+`sources` lists the session notes, `;`-separated (`path:line` for a mistake,
+the note path for a relation). `state` is `open`, or `rejected:IDS` with `--all`.
+
+**Rejecting a suggestion** uses the existing proposal workflow. Nothing here
+writes a rule: to act on a suggestion, queue it yourself
+(`knotlog propose --kind lesson [--project NAME] [--source NOTE.md] "text"`);
+to dismiss it, propose the same wording and `knotlog pending --reject N`. Later
+runs hide every suggestion whose wording is close to a proposal rejected in the
+same project (`--project NAME`, default: the project-less bucket) and count it
+in the summary; `--all` shows them again.
+
+Limits: sessions are told apart by file, not by an id inside the file; the mistake
+words are a short list and match substrings (`bug` also matches `debug`); a
+relation's names are the link text and note file names lowercased in ASCII, not
+resolved through titles or aliases, so a link written another way can look
+unlinked; only the first 40 distinct links of a session note are paired; the
+`--limit` cut happens before the rest of the rows are checked against rejections,
+so the hidden count covers only the rows examined. `compile` is not used: its
+concept notes are derived output and are never read as evidence.
 
 ## Honest limits
 

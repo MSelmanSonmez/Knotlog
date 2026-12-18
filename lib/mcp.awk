@@ -87,7 +87,8 @@ function mc_tools(   s, c, n) {
   s = "{" je_str("type") ":" je_str("object") "," je_str("properties") ":{"
   s = s mc_prop("query", "string", "Search terms") "," mc_prop("limit", "integer", "Maximum number of results") "}"
   s = s "," je_str("required") ":[" je_str("query") "]}"
-  c = "{" je_str("type") ":" je_str("object") "," je_str("additionalProperties") ":false}"
+  c = "{" je_str("type") ":" je_str("object") "," je_str("properties") ":{" mc_prop("query", "string", "Optional. Select related vault notes for this text; works only when the vault enables ctx_query, and the scope is the vault's, never the client's") "}"
+  c = c "," je_str("additionalProperties") ":false}"
   n = "{" je_str("type") ":" je_str("object") "," je_str("properties") ":{" mc_prop("text", "string", "One line to add") "}"
   n = n "," je_str("required") ":[" je_str("text") "]," je_str("additionalProperties") ":false}"
   return "[{" je_str("name") ":" je_str("knotlog_search") ","     je_str("description") ":" je_str("Search the Knotlog vault notes (folded lexical plus BM25 ranking); returns matching notes with short snippets.")     "," je_str("inputSchema") ":" s "},"     "{" je_str("name") ":" je_str("knotlog_context") ","     je_str("description") ":" je_str("Return the session memory context of the current Knotlog vault.")     "," je_str("inputSchema") ":" c "},"     "{" je_str("name") ":" je_str("knotlog_note") ","     je_str("description") ":" je_str("Append one line to today's session reflection note in the Knotlog vault (append-only, the same as knotlog note); writes nothing else.")     "," je_str("inputSchema") ":" n "}]"
@@ -167,7 +168,17 @@ function mc_call(id, s, r,   p, name, args, qtok, ltok, query, lim, a, ttok, tex
   name = jf_read(p, mc_keypos(p, "name"))
   args = mc_obj(p, "arguments")
   if (name == "knotlog_context") {
-    mc_run("context")
+    # Optional query (A7). The scope is the vault's own (config), so a client
+    # naming one is refused, not ignored. No query, or a legacy client: the
+    # context as it always was. A query reaches the CLI only as a quoted
+    # operand of --shared-query.
+    if (mc_keypos(args, "project") || mc_keypos(args, "machine") || mc_keypos(args, "as_of") || mc_keypos(args, "as-of")) {
+      mc_err(id, -32602, "Invalid params: the scope is set by the vault, not by the client"); return
+    }
+    qtok = mc_raw(args, "query")
+    if (qtok != "" && substr(qtok, 1, 1) != q_()) { mc_err(id, -32602, "Invalid params: query must be a string"); return }
+    if (qtok == "") mc_run("context")
+    else mc_run("context --shared-query " mc_sq(jf_read(args, mc_keypos(args, "query"))))
   } else if (name == "knotlog_search") {
     qtok = mc_raw(args, "query"); ltok = mc_raw(args, "limit")
     if (substr(qtok, 1, 1) != q_()) { mc_err(id, -32602, "Invalid params: query (string) is required"); return }

@@ -222,6 +222,17 @@ $ knotlog index
 sessão. Acrescente `--git` para fazer commit do cofre depois; sem ele, o Knotlog
 nunca faz commit.
 
+### Revisão de memória e contexto com consulta
+
+`knotlog decisions` e `knotlog review` leem eventos de decisão opcionais
+(notas com `knotlog_event: 1` no front matter) e informam o que vale em uma
+data ou o que precisa de atenção; ambos são somente leitura.
+`knotlog context --query "texto"` adiciona até cinco notas vivas
+correspondentes dentro de `ctx_max`, e `knotlog suggest` lista erros repetidos
+entre sessões e notas que vale a pena ligar. Veja
+[REFERENCE.md](REFERENCE.md#decisions), [Context query](REFERENCE.md#context-query)
+e [Suggestions](REFERENCE.md#suggestions-knotlog-suggest).
+
 ## 5. Buscando na sua própria memória
 
 `search` normaliza a consulta, pontua o índice com BM25 e imprime as melhores

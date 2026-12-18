@@ -130,6 +130,29 @@
 
 BEGIN {
   TAB = sprintf("%c", 9)
+  for (pi = 32; pi <= 126; pi++) printable = printable sprintf("%c", pi)
+  priv_dir = ENVIRON["Q_PRIVATE_DIR"]
+  while (length(priv_dir) && substr(priv_dir, length(priv_dir), 1) == "/") priv_dir = substr(priv_dir, 1, length(priv_dir) - 1)
+  priv_from[1] = "Ç"; priv_to[1] = "Ç"
+  priv_from[2] = "ç"; priv_to[2] = "ç"
+  priv_from[3] = "Ğ"; priv_to[3] = "Ğ"
+  priv_from[4] = "ğ"; priv_to[4] = "ğ"
+  priv_from[5] = "İ"; priv_to[5] = "İ"
+  priv_from[6] = "Ö"; priv_to[6] = "Ö"
+  priv_from[7] = "ö"; priv_to[7] = "ö"
+  priv_from[8] = "Ş"; priv_to[8] = "Ş"
+  priv_from[9] = "ş"; priv_to[9] = "ş"
+  priv_from[10] = "Ü"; priv_to[10] = "Ü"
+  priv_from[11] = "ü"; priv_to[11] = "ü"
+  priv_from[12] = "Â"; priv_to[12] = "Â"
+  priv_from[13] = "â"; priv_to[13] = "â"
+  priv_from[14] = "Î"; priv_to[14] = "Î"
+  priv_from[15] = "î"; priv_to[15] = "î"
+  priv_from[16] = "Û"; priv_to[16] = "Û"
+  priv_from[17] = "û"; priv_to[17] = "û"
+  priv_from[18] = "K"; priv_to[18] = "K"
+  priv_nf = 18
+  priv_dir = search_private_fold(priv_dir)
   LF  = sprintf("%c", 10)
   CR  = sprintf("%c", 13)
   FS  = TAB
@@ -221,7 +244,7 @@ END {
       while ((getline fline < idxfile) > 0) {
         nfc = split(fline, fcol, TAB)
         if (nfc < 7) continue
-        if (!filter_ok_cols(fcol[3], fcol[6], fcol[8])) continue
+        if (private_path(fcol[1]) || !filter_ok_cols(fcol[3], fcol[6], fcol[8])) continue
         for (t = 1; t <= qc; t++) {
           term = qraw[t]
           if (term == "") continue
@@ -343,7 +366,43 @@ mode == "bm25score" {
 # block and mode=bm25score's row block, so the two passes can never drift
 # apart on which documents survive (K-4).
 function filter_ok() {
+  if (private_path($1)) return 0
   return filter_ok_cols($3, $6, (blocksfile != "" && FILENAME == blocksfile) ? $7 : $8)
+}
+
+# Match the same Turkish NFC/NFD spellings as query.awk and digest.awk.
+# Use index()/substr() to preserve search.awk's no-regex contract.
+function search_private_fold(s,   i, pos, out) {
+  for (i = 1; i <= priv_nf; i++) {
+    out = ""
+    while ((pos = index(s, priv_from[i])) > 0) {
+      out = out substr(s, 1, pos - 1) priv_to[i]
+      s = substr(s, pos + length(priv_from[i]))
+    }
+    s = out s
+  }
+  return s
+}
+
+# Exclude private directory components before counting or scoring a row.
+# Match digest.awk's bare and symbol-prefixed directory names.
+function private_path(p,   bs, j, parts, n, i, c, k, pre, ascii) {
+  if (priv_dir == "") return 0
+  bs = sprintf("%c", 92)
+  while ((j = index(p, bs)) > 0) p = substr(p, 1, j - 1) "/" substr(p, j + 1)
+  n = split(p, parts, "/")
+  for (i = 1; i < n; i++) {
+    c = search_private_fold(parts[i])
+    if (c == priv_dir) return 1
+    k = length(c) - length(priv_dir)
+    if (k >= 2 && substr(c, k + 1) == priv_dir && substr(c, k, 1) == " ") {
+      pre = substr(c, 1, k - 1)
+      ascii = 0
+      for (j = 1; j <= length(pre); j++) if (index(printable, substr(pre, j, 1))) { ascii = 1; break }
+      if (pre != "" && !ascii) return 1
+    }
+  }
+  return 0
 }
 
 # Same filter, explicit-argument form: bm25count's END-block fallback re-read

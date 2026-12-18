@@ -233,6 +233,17 @@ $ knotlog remember
 yazıldı: 📆 Oturumlar/2026-08-30.md
 ```
 
+### Hafıza incelemesi ve kapsamlı bağlam
+
+`knotlog decisions` ve `knotlog review` isteğe bağlı karar olaylarını
+(`knotlog_event: 1` ön bilgisi olan notlar) okur ve bir tarihte hangi kararın
+geçerli olduğunu ya da neyin dikkat istediğini raporlar; ikisi de salt okunur.
+`knotlog context --query "metin"` `ctx_max` içinde en fazla beş güncel eşleşen
+notu ekler; `knotlog suggest` oturumlarda tekrarlanan hataları ve bağlanmaya
+değer notları listeler. Ayrıntı: [REFERENCE.md](REFERENCE.md#decisions),
+[Bağlam sorgusu](REFERENCE.md#context-query) ve
+[Öneriler](REFERENCE.md#suggestions-knotlog-suggest).
+
 ## 5. Kendi hafızanda arama
 
 `search` sorguyu katlar, indeksi BM25 ile puanlar ve en iyi satırları TAB ile
@@ -417,10 +428,24 @@ eklediğinizde eskisi kendiliğinden tarih olur.
 Hafıza dosyalarının adları kasanın dilini izler (`Son-Oturum.md`/`Kurallar.md`/
 `Çekirdek.md`/`Günlük.md`; İngilizce kasada `Last-Session.md`/`Rules.md`/
 `Core.md`/`Journal.md`) ve öbür dildeki ad geri düşüş olarak kabul edilir.
+
 Kasanız elle yazılmış bir hafıza dosyası taşıdığı anda bu küme **zorunlu**
 olur: eksik bir dosya doctor'ın tek çıkış kodunu 1'e çeviren hafıza hatasıdır —
 yarısı göçmüş bir hafıza katmanı, oturumların enjeksiyonlarını sessizce
 kaybetmesidir.
+
+**Elle tutulan `Son-Oturum.md` (isteğe bağlı).** `Son-Oturum.md` varsayılan
+olarak Knotlog tarafından yönetilir. Dosyayı elle, en yeni blok üstte olacak
+şekilde tutuyorsanız `.knotlog/config` içine `session_hand=1` ekleyin. Bu
+ayarla `remember` ve `compact` dosyayı yazmaz, oluşturmaz veya taşımaz (her
+biçim, kök veya eşlik eden klasör). Doctor ilk `## ` başlığını güncel sayar.
+Ayar yalnızca `Son-Oturum.md` içindir; `Last-Session.md` etkilenmez.
+
+Anahtarın tam okunuşu: CR (CRLF dosyalar) ile anahtar ve değerin çevresindeki
+boşluk/sekmeler yok sayılır; ilk `session_hand` satırı geçerlidir. Yok, boş ya
+da `0` yönetilen demektir (varsayılan). `1` ya da boş olmayan başka herhangi
+bir değer dosyayı korur: okunamayan ayar güvenli tarafa düşer, yani bir yazım
+hatası elle tuttuğunuz dosyanın yeniden yazılmasına yol açmaz.
 
 Önemli satırlar nasıl okunur:
 
